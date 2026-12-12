@@ -411,6 +411,7 @@ class X11Provider(RoiProvider):
     # ---------- 抓帧 ----------
 
     def _capture_once(self) -> Frame:
+        started = now()[0]
         assert self._display and self._profile and self._window
         roi = self._profile.roi
         win = self._window
@@ -432,6 +433,7 @@ class X11Provider(RoiProvider):
         finally:
             _x11.XDestroyImage(image_ptr)
         ts_mono, ts_wall = now()
+        capture_ms = (ts_mono - started) * 1000.0
         self._index += 1
         meta = {
             "provider": self.name,
@@ -441,6 +443,7 @@ class X11Provider(RoiProvider):
             "index": self._index,
             "scale_hint": None,
             "source_path": None,
+            "capture_ms": round(capture_ms, 3),
         }
         return Frame(ts_mono=ts_mono, ts_wall=ts_wall, image=rgb, meta=meta)
 

@@ -68,6 +68,7 @@ class DirProviderTest(unittest.TestCase):
         self.assertEqual(first.size, (128, 128))
         self.assertEqual(first.image.dtype, np.uint8)
         self.assertEqual(first.image.shape[2], 3)
+        self.assertIn("capture_ms", first.meta)
 
     def test_manifest_roi_mismatch_is_rejected(self):
         build_replay(self.dir, frames=1, side=128, roi=[0, 0, 64, 64])

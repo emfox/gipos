@@ -133,6 +133,8 @@ class X11CaptureTest(unittest.TestCase):
         self.assertEqual(sizes, {(200, 200)})
         self.assertEqual([f.meta["index"] for f in frames], list(range(1, 21)))
         self.assertEqual(frames[0].meta["client_size"], (400, 400))
+        self.assertIn("capture_ms", frames[0].meta)
+        self.assertLess(frames[0].meta["capture_ms"], 50.0)
 
     def test_roi_out_of_bounds_is_an_error(self):
         provider = self.provider()

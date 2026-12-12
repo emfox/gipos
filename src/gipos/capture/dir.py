@@ -66,6 +66,7 @@ class DirProvider(RoiProvider):
             for path in self._files:
                 if self._closed:
                     return
+                frame_started = now()[0]
                 try:
                     image = read_png(path)
                 except PNGError as exc:
@@ -79,6 +80,7 @@ class DirProvider(RoiProvider):
                         actual=(image.shape[1], image.shape[0]),
                     )
                 ts_mono, ts_wall = now()
+                capture_ms = (ts_mono - frame_started) * 1000.0
                 self._index += 1
                 yield Frame(
                     ts_mono=ts_mono,
@@ -92,6 +94,7 @@ class DirProvider(RoiProvider):
                         "index": self._index,
                         "scale_hint": self.manifest.get("ui_scale"),
                         "source_path": path.name,
+                        "capture_ms": round(capture_ms, 3),
                     },
                 )
                 if period > 0:

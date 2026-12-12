@@ -54,7 +54,9 @@ def run_probe(
         for _ in range(max(1, frames)):
             t0 = time.perf_counter()
             frame = next(iterator)
-            durations.append((time.perf_counter() - t0) * 1000.0)
+            waited_ms = (time.perf_counter() - t0) * 1000.0
+            # frames() 会按 fps 节拍等待；真正的单帧耗时由 provider 自己记
+            durations.append(float(frame.meta.get("capture_ms", waited_ms)))
             sizes.add(frame.size)
             std = float(frame.image.reshape(-1, 3).astype(np.float32).std())
             stds.append(std)
