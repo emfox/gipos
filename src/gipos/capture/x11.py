@@ -34,6 +34,33 @@ class _XClassHint(ctypes.Structure):
     _fields_ = [("res_name", ctypes.c_void_p), ("res_class", ctypes.c_void_p)]
 
 
+class _XWindowAttributes(ctypes.Structure):
+    # 只声明到 map_state 为止；后续字段不需要
+    _fields_ = [
+        ("x", ctypes.c_int),
+        ("y", ctypes.c_int),
+        ("width", ctypes.c_int),
+        ("height", ctypes.c_int),
+        ("border_width", ctypes.c_int),
+        ("depth", ctypes.c_int),
+        ("visual", ctypes.c_void_p),
+        ("root", ctypes.c_ulong),
+        ("klass", ctypes.c_int),
+        ("bit_gravity", ctypes.c_int),
+        ("win_gravity", ctypes.c_int),
+        ("backing_store", ctypes.c_int),
+        ("backing_planes", ctypes.c_ulong),
+        ("backing_pixel", ctypes.c_ulong),
+        ("save_under", ctypes.c_int),
+        ("colormap", ctypes.c_ulong),
+        ("map_installed", ctypes.c_int),
+        ("map_state", ctypes.c_int),
+        # 后面还有 Screen* 等字段；Xlib 会按完整的 XWindowAttributes 写入，
+        # 结构体声明短了就会写穿栈（表现为退出时 segfault）。这里留足余量。
+        ("_pad", ctypes.c_byte * 256),
+    ]
+
+
 class _XImage(ctypes.Structure):
     _fields_ = [
         ("width", ctypes.c_int),
@@ -105,6 +132,12 @@ _x11.XGetGeometry.argtypes = [
     ctypes.POINTER(ctypes.c_uint),
 ]
 _x11.XGetGeometry.restype = ctypes.c_int
+_x11.XGetWindowAttributes.argtypes = [
+    ctypes.c_void_p,
+    ctypes.c_ulong,
+    ctypes.POINTER(_XWindowAttributes),
+]
+_x11.XGetWindowAttributes.restype = ctypes.c_int
 _x11.XGetImage.argtypes = [
     ctypes.c_void_p,
     ctypes.c_ulong,
@@ -251,9 +284,16 @@ class WindowInfo:
     title: str
     width: int
     height: int
+    viewable: bool = True
+    input_only: bool = False
+    depth: int = 24
 
     def label(self) -> str:
         return f"{self.cls or '?'} [{self.title or '-'}] {self.width}x{self.height}"
+
+    @property
+    def capturable(self) -> bool:
+        return self.viewable and not self.input_only and self.depth in (24, 32) and self.width > 0
 
 
 class X11Provider(RoiProvider):
@@ -261,7 +301,7 @@ class X11Provider(RoiProvider):
 
     def __init__(
         self,
-        window_hint_regex: str = "(?i)yuan.?shen",
+        window_hint_regex: str = "(?i)(yuan.?shen|genshin|steam_app_)",
         window_title_regex: str = "原神",
         window_id: int = 0,
         fps: float = 2.0,
@@ -350,7 +390,7 @@ class X11Provider(RoiProvider):
             for i in range(n_children.value):
                 win = int(children[i])
                 info = self._describe_window(win)
-                if info is not None and info.width > 0 and info.height > 0:
+                if info is not None and info.capturable:
                     out.append(info)
         finally:
             if children:
@@ -406,7 +446,24 @@ class X11Provider(RoiProvider):
             return None
         if not ok:
             return None
-        return WindowInfo(window=win, cls=cls, title=title, width=int(w.value), height=int(h.value))
+        attrs = _XWindowAttributes()
+        viewable = True
+        input_only = False
+        depth = int(depth.value)
+        if _x11.XGetWindowAttributes(self._display, win, ctypes.byref(attrs)):
+            viewable = attrs.map_state == 2  # IsViewable
+            input_only = attrs.klass == 2  # InputOnly
+            depth = attrs.depth
+        return WindowInfo(
+            window=win,
+            cls=cls,
+            title=title,
+            width=int(w.value),
+            height=int(h.value),
+            viewable=viewable,
+            input_only=input_only,
+            depth=depth,
+        )
 
     # ---------- 抓帧 ----------
 

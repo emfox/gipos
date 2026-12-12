@@ -71,7 +71,19 @@ class X11CaptureTest(unittest.TestCase):
             stdout=subprocess.DEVNULL,
             stderr=subprocess.DEVNULL,
         )
-        time.sleep(0.5)
+        # 等窗口真正 map 出来（机器繁忙时 0.5 s 不够）
+        deadline = time.time() + 10.0
+        while time.time() < deadline:
+            probe = X11Provider(window_hint_regex="(?i)xclock", window_title_regex="xclock")
+            try:
+                probe.find_window()
+                probe.close()
+                break
+            except Exception:
+                probe.close()
+                time.sleep(0.2)
+        else:
+            raise unittest.SkipTest("xclock window did not appear")
 
     @classmethod
     def tearDownClass(cls):

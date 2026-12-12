@@ -179,7 +179,7 @@ class HttpCfg:
 @dataclass
 class X11Cfg:
     provider: str = "x11"
-    window_hint_regex: str = "(?i)yuan.?shen"
+    window_hint_regex: str = "(?i)(yuan.?shen|genshin|steam_app_)"
     window_title_regex: str = "原神"
     window_id: int = 0
     roi: list[int] = field(default_factory=lambda: [59, 15, 218, 218])
@@ -319,7 +319,7 @@ _SCHEMA: dict[str, dict[str, _Spec]] = {
     },
     "capture.x11": {
         "provider": _Spec("x11", _str(("x11",))),
-        "window_hint_regex": _Spec("(?i)yuan.?shen", _regex()),
+        "window_hint_regex": _Spec("(?i)(yuan.?shen|genshin|steam_app_)", _regex()),
         "window_title_regex": _Spec("原神", _regex()),
         "window_id": _Spec(0, _int(0)),
         "roi": _Spec([59, 15, 218, 218], _int_list(4)),

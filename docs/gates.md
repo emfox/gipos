@@ -30,10 +30,10 @@
 | **G4** | q-2 重叠可分性（V5） | M2 末，地表/地下各 20 帧 | 同层 NCC − 异层 NCC ≥ 0.10 | 收紧 `region_strong_margin`，主判据退化为几何连续性（§7.3 第 2 级）；仍不行则该区标记"仅连续性可用" | localization.md §7.3；geo.md §6.2 V5 | 否（有兜底） |
 | **G5** | q-6 `tilesOffset` 语义 | M1，`calibrate --geo` 首次运行 | 3 个瓦片边界地标误差 ≤ 1 px | 修正 geo.md §3.1 的瓦片→画布公式与生成器（**这是唯一允许改结构的门**，改完需重跑 G1） | geo.md §1.2 / §3.1 | 阻塞 M2 的坐标正确性 |
 | **G6** | q-5 层级范围 | M1/M2，瓦片探测（geo.md §2.4） | 每 region 的 `zoom_range` 与探测结果一致 | 更新 `zoom_range`；`z_coarse/z_mid/z_fine` 若越界则整体平移 | geo.md §3.3；regions.json | 否 |
-| **G7** | q-7 窗口类名 | M1，采集联调第一小时 | 默认正则能命中；否则在日志里看到候选列表 | 更新 `capture.x11.window_hint_regex` 默认值 | capture.md §3；interfaces.md §7.2 | 阻塞 M1 验收 |
+| **G7** | q-7 窗口类名 | ✅ 2026-12-12（M1，真实游戏窗口） | 默认正则能命中 | 实测 `WM_CLASS=steam_app_4064397919`、标题为空 → 默认正则改为 `(?i)(yuan.?shen\|genshin\|steam_app_)` | capture.md §3；interfaces.md §7.2 | ~~阻塞 M1~~ 已关闭 |
 | **G8** | q-8 Wayland 深度 | M1（尝试）/ M4（承诺） | 能取到整屏帧并裁 ROI | 支持矩阵降级为"仅整屏共享"；不做窗口级承诺 | requirements.md §5.1；capture.md §4.2 | 否 |
 | **G9** | q-9 numpy FFT 性能 | M2，500 帧回放基准 | 跟踪态 p95 ≤ 120 ms、重定位 ≤ 330 ms | 依次：降 `drift_check_s` → 降 `coarse_topk` → 降 fps → 引 OpenCV（D6 改） | localization.md §9 / D6 | 阻塞 NFR-1/NFR-4 |
-| **G10** | q-14/q-15 ROI 外推 | M1，标定 | 1080p/1440p/4K/21:9 各一次，候选 ROI 与实测偏差 ≤ 4 px | 只改候选生成公式（默认仍要用户确认）；多屏混合 DPI 降级为"必须手选" | capture.md §5.2；requirements.md §5.2 | 否 |
+| **G10** | q-14/q-15 ROI 外推 | 🟡 2026-12-12：1440p 已实测（偏差 ≤1 px）；1080p/4K/21:9 待测 | 候选 ROI 与实测偏差 ≤ 4 px | 只改候选生成公式（默认仍要用户确认）；多屏混合 DPI 降级为"必须手选" | capture.md §5.2；requirements.md §5.2 | 否 |
 | **G11** | q-13 `base1` 用途 | M2，瓦片探测 + 内容比对 | base1 与 base0 同位置内容/偏移一致（则纯冗余）或明确差异 | 纯冗余 → 保持 `enabled:false`；有差异 → 启用并按 region 拆分，重跑 G1 | geo.md §2.2；regions.json | 否 |
 | **G12** | q-10 合规表述 | 发布前（非技术门） | README 有免责声明与"不做自动化"边界；引用协议原文 | 补文档，不动代码 | README「风险与合规」 | 阻塞发布 |
 | **G13** | q-11 自适应掩膜收益 | M2 末，密集图标回放 | 开/关对比：误匹配 ↓ ≥ 80% 且耗时增幅 ≤ 30% | 不达标就保持默认关闭，写进「已知限制」 | capture.md §6；localization.md §10 | 否 |
