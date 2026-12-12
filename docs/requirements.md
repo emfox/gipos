@@ -124,6 +124,7 @@
 | Python 3.13 | 必需 | 运行时 | 不启动 |
 | numpy | 必需 | 图像运算、NCC | 不启动 |
 | OpenCV | 可选 | 更快的 resize/滤波 | 走 numpy 实现，功能等价、更慢 |
+| Pillow | 可选 | 解码 WebP/JPEG 瓦片（实测 level 10–11 是 WebP） | 缺省时只用 PNG 层级（level 12–13），并记 `map.tile_missing` |
 | X11 (libX11/libXext) | 组合 A/B 必需 | XShm 抓帧 | 只能走 dir/wayland |
 | PipeWire + xdg-desktop-portal | 组合 C 必需 | 屏幕共享抓帧 | 回落到整屏 + 提示 |
 
