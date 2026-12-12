@@ -1,6 +1,6 @@
 # 定位算法
 
-> 版本 v0.3 草案 · 2026-12-12 · 对应 FR-5 / FR-9 / FR-10 / FR-21 / FR-22
+> 版本 v0.4 草案 · 2026-12-12 · 对应 FR-5 / FR-9 / FR-10 / FR-21 / FR-22
 > 参数默认值可在配置覆盖；几何常数与层级定义见 `geo.md`
 
 ## 0. 与 v0.2 的差异（重要）
@@ -28,7 +28,7 @@ v0.2 假设「小地图固定北向上、缩放固定」。调研后这两个假
 | # | 假设 | 不成立时 |
 |---|---|---|
 | A1 | 用户已把「小地图锁定」设为**固定方向** | **检测**：见 §3；不通过 → 停发 + 明确提示（不是混过去） |
-| A2 | 小地图视野直径只有 360 m / 120 m 两档（地下另议） | 双档都匹配不上 → 尝试 `span_table` 的其它候选，仍失败则 `degraded` |
+| A2 | 每层的小地图视野直径在该 region 的 `span_candidates` 内（默认 360/120，地下可含 180） | 候选都不匹配 → `degraded`；并提示核对 span（q-3） |
 | A3 | 小地图是局部正射（无透视、无倾斜） | 成立（2D 平铺） |
 | A4 | 底图与游戏画面同源、同版本 | `epoch` 变化 → 置信度整体退化，报 `map.epoch_changed` |
 
@@ -78,6 +78,8 @@ v0.2 假设「小地图固定北向上、缩放固定」。调研后这两个假
 tpl_px(z, span_m) = span_m · 2^z / k₀        # k₀ = 0.7489 m/px（z=0）
 ```
 
+> span 的候选来自**当前 region 的 `span_candidates`**（geo.md §5），配置文件 `span_table_m` 只是全局兜底。
+
 | regime | span（直径） | z=-4（粗） | z=-2（中） | z=-1（精） |
 |---|---|---|---|---|
 | `open` 野外 | 360 m | 30 px | 120 px | 240 px |
@@ -89,9 +91,11 @@ tpl_px(z, span_m) = span_m · 2^z / k₀        # k₀ = 0.7489 m/px（z=0）
 ### 4.2 regime 判定
 
 - 已知 regime（上一帧命中过）→ 粗层只跑该 regime 的一个模板（1 次相关）
-- 未知/切换可疑 → 粗层跑两个模板（2 次相关），取峰值高者
+- 未知/切换可疑 → 粗层按该 region 的 `span_candidates` 各跑一个模板（最多 3 个，2–3 次相关），取峰值高者
 - 切换迟滞：`score(new) ≥ score(cur) + 0.05` 且**连续 2 帧**成立才切换，记 `locate.regime_switch`
-- 切换后`region` 不变，仅缩放档变化，不发 `stale` 抖动（位置本身是连续的）
+- 切换后 `region` 不变，仅缩放档变化，不发 `stale` 抖动（位置本身是连续的）
+- **切 region 时 regime 重新判定**：新 region 的 `span_candidates` 可能不同（如地下多一档 180 m），
+  按新表重建模板缓存（缓存 key = `(region, span, z)`）
 
 ## 5. 三级搜索
 
@@ -106,8 +110,17 @@ tpl_px(z, span_m) = span_m · 2^z / k₀        # k₀ = 0.7489 m/px（z=0）
 | 10 s 后仍 0 块 | `map.unavailable`（error），状态 `map_unavailable`，`/position` 返回 `empty=true`；**不是** `stale`（没有旧值可标） |
 
 规模（提瓦特，`z=-4` 画布 1898×1664，由 level 10 的 15×13 = **195 块**瓦片 2× 降采样合成，
-磁盘约 10 MB）：**首次运行要下 195 块**，这是"无缓存冷启动"的真实代价。
+磁盘约 10 MB）。这是**每个 region 各一份**，但画布惰性构建（§7.2），实际只给
+"当前 region + 候选 region"建，LRU 保留 3 张：
+
+| 场景 | 首启下载量 |
+|---|---|
+| 只在地表跑 | 195 块（≈10 MB） |
+| 地表 + 地下来回切 | 390 块（≈20 MB），之后常驻缓存 |
+| 进入渊下宫/活动图 | 各自一份（数量取决于该层图幅） |
+
 因此 NFR-5 分两档：有缓存首帧 < 5 s；无缓存 ≤ 60 s 且每 5 s 打进度。
+活动图这类"进一次就不再去"的层，允许不预热（只在下一次进入时按需解锁）。
 
 局部优先：只要**候选附近**的粗层子画布齐（如上一位置周围 3×3 块），就先在子画布上匹配，
 其余瓦片后台继续补——避免"为了第一帧等整幅图"。
@@ -183,23 +196,60 @@ else:  # 传送 / 切层 / 误匹配
 **为什么 `dt` 要夹住**：若 `dt` 取"距上次 Accept"，Hold 60 s 后 `45 m/s × 60 s = 2700 m`
 的误匹配会被当成正常移动接受。夹到 [0.5, 1.0] s 后，距离门最大 45 m，与传送/切层的豁免路径分开处理。
 
-## 7. region 判定（FR-14）
+## 7. region 判定（FR-14，策略：**最大可能支持**）
 
-**关键：region 必须在匹配之前定，不能"匹配完再看落点属于哪个 region"**——否则用旧 region 的瓦片
-在地下区域里完全可能命中一个错点并自我确认，切层永远检测不出来（这是循环论证）。
+原则：**能判出来就必须继续出位置**；判不出来先用几何连续性兜，停发只是最后手段。
 
-判定流程：
+### 7.1 候选集合
 
-1. 用 `profile.region_default`（或上次成功 region）作为**首选**候选
-2. 用首选候选跑一次跟踪/精层；同时用其它 `overlaps` 候选各跑一次（成本 +25 ms/候选）
-3. 取分数最高者：
-   - 分差 ≥ `0.06` → 采用该 region；若与上次不同，记 `source.region_switch`，豁免一次距离门（切层本来就会跳），
-     但要求 `confidence ≥ 0.7`
-   - 分差 < `0.06` → **判不了**：沿用上次 region 并置 `stale`，记 `locate.region_ambiguous`（宁可不发）
-4. 单候选（不重叠）时跳过步骤 2，零额外成本
-5. **绝不**用旧 region 的换算把坐标硬套到新 region
+```python
+candidates = {confirmed_region}                                   # 上次确认，永远在列
+           | {r for r in regions if contains(r.bbox_frame, last_pos)}   # 位置落点
+           | {r for r in regions if r.id in overlaps(confirmed_region)} # 声明重叠
+           | {r for r in regions if contains(r.bbox_frame, coarse_peak_pos)}  # 粗层峰位
+candidates = 按优先级裁剪到 region_candidates_max = 4
+```
 
-`regions.json` 的 `overlaps` 决定哪些组合要并行判别；没有声明重叠的 region 不做多跑。
+优先级：confirmed > 位置命中 > 声明重叠 > 粗层峰位。只对 `enabled` 的 region 建候选。
+
+### 7.2 打分
+
+对每个候选跑一次精层 NCC（用该 region 的瓦片），得到 `(ncc_i, pos_i)`。
+粗层画布**惰性构建**：只给候选建，LRU 保留 `region_canvas_lru = 3` 张（≈ 3 × 3.2 MB = 10 MB）。
+
+### 7.3 决策（三级，优先保住连续性）
+
+```
+1) 强证据切换
+   存在 j ≠ confirmed 使 ncc_j ≥ 0.55 且 ncc_j − ncc_confirmed ≥ 0.10
+   → 连续 region_switch_frames(=2) 帧成立 → 切换到 j
+     （豁免一次距离门，因为切层本来就会跳；要求 ncc_j ≥ 0.7 只在无历史时适用）
+
+2) 弱证据：靠几何连续性
+   所有候选分差 < 0.10（典型：地表/地下纹理相似区）
+   → 取"与 last_pos 位移最小"的候选 i，要求位移 ≤ min(v_max·dt, jump_max) 且 ncc_i ≥ 0.55
+     → 接受该位置，**region 保持不变**（不切换、不跳变、不中断）
+
+3) 都不满足
+   → 保持 confirmed region 的 last_pos，置 stale=true，记 locate.region_ambiguous
+     （最后一手，不是默认行为；持续 region_ambiguous_max_s = 30 s 才提示用户"该区域暂不支持"）
+```
+
+为什么第 2 级用连续性：地表与地下的纹理在小地图上常常高度相似（同一条路、同一座桥），
+但**坐标跳变**几乎不会同时发生——用"哪套瓦片算出来的位置更接近上一次"来判别，
+比单看分数稳得多，而且不需要额外开销（候选本来就各跑了一次）。
+
+### 7.4 切换与恢复
+
+- 切换成功后 `region` 更新，`span_candidates` 改用新 region 的候选表，`cave_mask` 同步（§6）
+- `source.region_switch` 记 `from`/`to`/`ncc`/`reason`（`strong` | `continuity`）
+- 切层后**不重置** `seq`，也不发 `stale`（位置本身连续）；适配器不应因此暂停跟随
+- 若新 region `enabled: false`：保持旧 region + `stale`，并给一条"该地图层不支持"的提示（只在进入时提示一次）
+
+### 7.5 全量覆盖
+
+`regions.json` 覆盖站点全部 `tiles`/`plugins` 条目（geo.md §2.3/§2.4），
+因此"新增一个地图层"对我们的工作量是**零代码**：站点更新 → 重跑 `calibrate --geo` → 新表生效。
 
 ## 8. 节流发布
 
@@ -255,7 +305,12 @@ agree_m              = 5.0
 v_max_mps            = 45.0
 jump_max_m           = 45.0
 jump_confirm_frames  = 2
-region_margin        = 0.06   # 重叠 region 的最小分差，低于即判不了
+region_candidates_max   = 4
+region_switch_frames    = 2
+region_strong_margin    = 0.10   # 强证据：切换阈值
+region_weak_margin      = 0.10   # 弱证据：低于即走连续性判据
+region_canvas_lru       = 3      # 粗层画布缓存张数
+region_ambiguous_max_s  = 30     # 持续判不出的提示阈值
 
 # 方向
 rotation_check       = "auto"        # auto | assume_fixed
@@ -278,7 +333,7 @@ mask_adaptive        = false
 | 缩放档不对 | 双档分数都低 | 两档各自的峰值分数与位置 |
 | 卡在错误位置 | 漂移校验发现粗层更优 | 跟踪位置 vs 粗层位置的差与分数 |
 | 全黑/纯 UI | `no_texture` | std、掩膜覆盖率 |
-| 重叠 region 判不了 | 分差 < 0.06 | 各 region 的分数与位置（`locate.region_ambiguous`） |
+| 重叠 region 判不了 | 分差 < 0.10 且连续性也不满足 | 各 region 的分数、位置、位移（`locate.region_ambiguous`） |
 | 抖动 | 相邻发布位移 1–10 m 反复 | top-2 分数与两点坐标差 |
 
 ## 12. 验收测法
@@ -291,7 +346,8 @@ mask_adaptive        = false
 | FR-22 | 同一位置分别用 360/120 档渲染 | 两档都命中；错档模板注入时能切档（≤ 2 帧） |
 | FR-9 | 密集图标区域开关掩膜 | 误匹配 ↓ ≥ 80%，置信度中位数 ≥ 关闭时的 95% |
 | FR-10 | 30 min 回放 + 插入 60 s 全黑 | 无跳变；`stale` 只在有过成功观测后出现（首启无值走 `empty`）；恢复 ≤ 2 s |
-| FR-14 | `replay/region-switch`（地表↔地下） | 3 s 内切 region 或停更，无错位；判不了时 `locate.region_ambiguous` |
+| FR-14 | `replay/region-switch`（地表↔地下↔渊下宫↔活动图，各 10 次） | 3 s 内自动切换并继续发布；正确率 ≥ 9/10；**错位 0 次**；判不了时 `locate.region_ambiguous` |
+| FR-23 | `webapp-mini.json`/真实 `webapp.json` 全量解析 | `tiles` + `plugins` 全部条目入库，`enabled` 由瓦片探测决定 |
 | 抖动 | 静止 10 min | 相邻发布位移 p95 ≤ 2 m、max ≤ 10 m；发布次数 ≤ 600 |
 | 性能 | 500 帧跟踪态回放 | p95 ≤ 120 ms；重定位帧 ≤ 400 ms |
 | FR-11 | `pytest -m e2e`（E2E-1..4，见 testing.md §4.1） | 全绿 |

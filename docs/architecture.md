@@ -1,6 +1,6 @@
 # 架构
 
-> 版本 v0.3 草案 · 2026-12-12
+> 版本 v0.4 草案 · 2026-12-12
 
 ## 1. 分层
 
@@ -216,6 +216,7 @@ stateDiagram-v2
 | D15 | 双尺度档（野外 360 m / 城区 120 m）搜索，模板尺寸由 `span·2^z/k₀` 算出 | 游戏会自动切档，单尺度必然失效；双档成本只多一次相关，且带 2 帧迟滞 |
 | D16 | 坐标换算**不拟合**：直接由站点 `webapp.json` 的 `center/size/tilesOffset` + `k₀` 推导，探测只做校验 | 线性 CRS 下拟合只会掩盖"站点改版"这类真问题；锚点用于验证而非求解（geo.md §2/§7） |
 | D17 | 匹配层用 `z = −4 / −2 / −1` 三级（相对站点 zoom），统一用 FFT NCC | 粗层控成本、精层保精度；FFT 让成本与模板大小基本无关（localization.md §5） |
+| D18 | 重叠 region 用「分数 + 几何连续性」双判据，停发只作最后兜底；region 表全量入库、按需探测 | 单看纹理在相似地形会摇摆；连续性几乎免费且稳。代价是候选各跑一次精层（+25 ms/候选）与惰性画布（LRU 3 张 ≈10 MB） |
 | D9 | 单进程 + 定数线程，不引入 async 到图像路径 | 图像是 CPU 密集，线程 + 队列足够；避免两种并发模型混用 |
 | D10 | 总线服务用标准库实现（`http.server` 级别） | 零额外依赖；吞吐需求极低（≤ 2 req/s 写入） |
 | D11 | 图像统一 `RGB uint8`（H×W×3），不透明 | 消除 BGR/RGBA 之争；X11 的 BGRX 在采集层就地转换 |
@@ -231,7 +232,7 @@ stateDiagram-v2
 | 抓到但不是游戏画面 | capture/profile | ROI 尺寸不符或方差异常 | 拒绝并提示重新标定 | `capture.mismatch` |
 | 抓到但没有地图纹理 | source | 帧方差 < 阈值或掩膜覆盖 > 80% | 跳过，保持上次值 | `locate.no_texture` |
 | 匹配到错误位置 | source | 置信度低 + 位置突变 | 迟滞丢弃；连续可疑记警告 | `locate.suspect_jump` |
-| 切到另一地图层 | source | region 检测到不一致 | 切换仿射或停更置 `stale` | `source.region_switch` |
+| 切到另一地图层 | source | 候选分数与连续性判定（localization §7.3） | 强证据切换 / 连续性保持 / 30 s 后才提示不支持 | `source.region_switch` |
 | 瓦片取不到 | maps | HTTP 失败/超时/坏图 | 用已缓存层降级，后台重试 | `map.tile_missing` |
 | 瓦片缓存不可写 | maps | 创建/写入失败 | 切只读模式，功能不中断 | `map.cache_readonly` |
 | 总线没送达 | bus/adapter | 适配器侧 `age` 增长 | 适配器显示「服务离线/滞后」 | `bus.slow_subscriber` |

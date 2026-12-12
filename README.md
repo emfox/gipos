@@ -27,7 +27,7 @@
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| Spec | 需求、架构、接口契约、坐标、算法、采集、测试 | **v0.3 草案，待评审** |
+| Spec | 需求、架构、接口契约、坐标、算法、采集、测试 | **v0.4 草案，待评审** |
 | M0 | 总线 + `leaflet-web` 适配器 | 未开始 |
 | M1 | 采集与 ROI 标定 | 未开始 |
 | M2 | 定位（瓦片 NCC）+ 区域处理 | 未开始 |
@@ -46,8 +46,8 @@
 | [docs/requirements.md](docs/requirements.md) | 目标、非目标、场景、环境矩阵、功能/非功能需求、里程碑、风险、待验证假设 |
 | [docs/architecture.md](docs/architecture.md) | 分层、进程与线程模型、解耦规则（R1–R8）、状态机、关闭序列、时间语义、决策（D1–D17）、失败模式 |
 | [docs/interfaces.md](docs/interfaces.md) | Position 线上格式、Bus/HTTP 契约、五个端口契约、配置参考、日志事件、版本策略 |
-| [docs/geo.md](docs/geo.md) | `genshin-map` 坐标系定义、像素↔米仿射、锚点与校验、误差预算、Leaflet 桥接 |
-| [docs/localization.md](docs/localization.md) | 方向锁定检测、双尺度档、三级 FFT-NCC 搜索、置信度与接受规则、region 判别、节流、性能预算、参数表 |
+| [docs/geo.md](docs/geo.md) | `genshin-map` 坐标系定义、像素↔米换算、region 全量模型与瓦片探测、锚点校验、误差预算、Leaflet 桥接 |
+| [docs/localization.md](docs/localization.md) | 方向锁定检测、双尺度档、三级 FFT-NCC 搜索、置信度与接受规则、region 双判据判别、节流、性能预算、参数表 |
 | [docs/capture.md](docs/capture.md) | 窗口发现、x11/wayland/dir/synthetic 采集、标定流程、profile 格式、掩膜规范 |
 | [docs/testing.md](docs/testing.md) | 测试分层、夹具（synthetic/replay/瓦片快照）、验收矩阵、指标定义、CI 门禁、手工清单 |
 | [docs/open-questions.md](docs/open-questions.md) | 15 个未决问题：默认假设、为什么重要、怎么验证、影响哪些文档 |
@@ -100,5 +100,6 @@ fixtures/        synthetic 用例、replay 目录、瓦片快照
 
 | 版本 | 变更 |
 |---|---|
+| v0.4 | q-2 定案「**多地图层最大可能支持**」：站点全部 `tiles`/`plugins` 条目自动入库、瓦片探测决定 `enabled`、重叠区按「分数 + 几何连续性」自动切换、停发降为最后兜底；新增 `/regions`、`RegionInfo`、D18；FR-14 升 P0、FR-23 扩为全量覆盖 |
 | v0.3 | 补 geo/localization/capture/testing/open-questions 五份文档；`region` 与 `frame` 分离；`origin` 字段与单源仲裁；`/geo` 端点；profile 完整性校验；按调研结论改写两处核心假设（方向锁定、双尺度档）；数值链统一到 `k₀ = 0.7489 m/px` |
 | v0.2 | 需求/架构/接口三份骨架 |

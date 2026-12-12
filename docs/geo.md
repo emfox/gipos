@@ -1,6 +1,6 @@
 # 坐标与地理参照
 
-> 版本 v0.3 草案 · 2026-12-12 · 对应 FR-7 / FR-14 / FR-23 · 依赖 q-1 / q-2 / q-4 / q-5 / q-6
+> 版本 v0.4 草案 · 2026-12-12 · 对应 FR-7 / FR-14 / FR-23 · 依赖 q-1 / q-2 / q-4 / q-5 / q-6
 > 上游事实来源：`https://assets.yuanshen.site/webapp.json`、`kongying-tavern/genshin-web-v3`、
 > Genshin-Helper 与 BetterGI 的公开换算常数（详见 §1.5 的证据表）
 
@@ -119,21 +119,52 @@ Genshin-Helper 的换算表注释也独立印证了这点：`lat = +X East, lng 
 ### 2.2 region
 
 `region` 是同一 frame 内的**地图层**。它们**共享同一 latlng 空间**（因此坐标可直接比较），
-但各自有不同的画布几何、瓦片集、以及**同一块地面上不同的贴图**：
+但各自有不同的画布几何、瓦片集、以及**同一块地面上不同的贴图**。
 
-| region | 站点键 | 说明 |
-|---|---|---|
-| `teyvat` | `提瓦特-base0` | 地表大世界（默认） |
-| `chasm_underground` | `A:LY:CENGYAN_UG`（extend base0） | 层岩巨渊地下；与地表**空间重叠**，必须靠纹理判别（q-2） |
-| `enkanomiya` | `A:NDKL:SY` | 渊下宫；独立画布 |
-| `event_golden_apple` | `A:APPLE:…` | 活动图；一次性，过期即删 |
-| `manual` | — | 手工指定坐标（调试/回放） |
+**策略：最大可能支持**（q-2 的定案）。站点 `webapp.json` 里的 **5 个基座画布 + 37 个区域条目全部入库**，
+不做人工挑选；能不能用由「瓦片探测」决定，不由我们猜。
+
+| region id | 站点键 | 性质 | 说明 |
+|---|---|---|---|
+| `teyvat` | `提瓦特-base0`（`twt702`） | 基座 | 地表大世界（默认） |
+| `teyvat_detail` | `提瓦特-base1` | 基座 | 另一套画布，用途待查明（q-13）；`enabled: false` 直到验证 |
+| `chasm_underground` | `A:LY:CENGYAN_UG`（`cyjy`，extend base0） | 重叠 | 层岩巨渊地下；与地表**空间重叠**，靠纹理 + 连续性判别 |
+| `enkanomiya` | `A:NDKL:SY`（`moon2`） | 独立 | 渊下宫 |
+| `event_golden_apple` | `A:APPLE:…` | 活动 | 金苹果群岛；一次性，过期即删 |
+| …（其余 `plugins` 条目） | `A:*` | 按条目 | 由脚本按同一规则生成，**不手工维护** |
+| `manual` | — | 调试 | 手工指定坐标（probe/回放） |
+
+### 2.3 命名与生成规则
+
+站点键是 `A:XXX:YYY` 这种带冒号的形式，不能直接进 Position（§1.1 的 region 正则是
+`^[a-z0-9][a-z0-9_-]{0,31}$`）。映射规则，按优先级：
+
+1. 有明确含义的内置映射（上表前几行），写在 `regions.json` 的 `aliases` 里，人工确认一次
+2. 否则用 `code`（如 `cyjy`、`moon2`）作为 id；`code` 重复时后缀 `_2`、`_3`
+3. id 一旦发布**不再改**（改 id 等于改协议）；站点键变化只更新 `site_key`
+
+所有条目都必须带：`bbox_frame`（派生）、`overlaps`（声明重叠）、`cave_mask`（是否有径向压暗）、
+`span_candidates`（该层可能的视野直径）、`enabled`（瓦片探测结果）。
 
 规则：
 
 - region 只影响「用哪套瓦片 + 哪块 bbox 合法」，**不改变** frame 的轴向与比例
-- 重叠 region 的判别**必须靠图像**（同一 latlng 上地表与地下的纹理不同）；判别不出来就不发（FR-14）
+- 重叠 region 的判别靠图像 + 几何连续性；**判不出来时先保持已确认 region，停发是最后手段**（FR-14）
+- `enabled: false` 的 region 不参与匹配，只在命中它的 bbox 时给一条「该地图层暂不支持」的提示
 - 不做跨 region 的空间换算（不做"地下 → 地表投影"，那需要体积模型，明确非目标）
+
+### 2.4 瓦片探测（决定 enabled）
+
+对每个 region 的 `code`，各请求 `z = -3..0` 的一块中心瓦片：
+
+| 探测结果 | 处置 |
+|---|---|
+| 全部 2xx 且能解码 | `enabled: true`，`zoom_range` 按实际可用层收紧 |
+| 部分可用 | `enabled: true`，`zoom_range` 取连续可用区间 |
+| 全 404 | `enabled: false`（活动图过期就是这样被自动发现的） |
+
+探测在 `calibrate --geo` 与 `epoch` 变化时各跑一次，结果写进 `regions.json`；
+**不在运行期每帧探测**（那是网络抖动放大器）。
 
 ## 3. 画布像素与 frame 的换算
 
@@ -214,7 +245,8 @@ ty = floor( ( cy(0) − tilesOffset[1] ) / 256 )
 
 ## 5. region 表文件
 
-`regions.json`（内置，随 `map.epoch` 版本化；`map.region_table` 可覆盖）：
+`regions.json`（内置，随 `map.epoch` 版本化；`map.region_table` 只能新增补丁，不能改已有条目。
+下面只列 2 条作示例，实际由脚本按 §2.3/§2.4 全量生成）：
 
 ```jsonc
 {
@@ -227,6 +259,7 @@ ty = floor( ( cy(0) − tilesOffset[1] ) / 256 )
     "zoom_range": [-3, 0]
   },
   "k0_m_per_px": 0.7489,
+  "aliases": { "提瓦特-base0": "teyvat", "A:LY:CENGYAN_UG": "chasm_underground" },
   "regions": [
     {
       "id": "teyvat",
@@ -237,6 +270,11 @@ ty = floor( ( cy(0) − tilesOffset[1] ) / 256 )
       "size": [30370, 26624],
       "tiles_offset": [-17408, -10240],
       "bbox_frame": [[-15709.0, -7051.0], [7035.0, 12888.0]],
+      "overlaps": [],
+      "cave_mask": false,
+      "span_candidates": [360, 120],
+      "enabled": true,
+      "zoom_range": [-3, 0],
       "default": true
     },
     {
@@ -244,16 +282,26 @@ ty = floor( ( cy(0) − tilesOffset[1] ) / 256 )
       "site_key": "A:LY:CENGYAN_UG",
       "code": "cyjy",
       "extend": "提瓦特-base0",
+      "center": [3568, 6969],
+      "size": [30370, 26624],
+      "tiles_offset": [-17408, -10240],
+      "bbox_frame": [[-11150.0, -3900.0], [-9800.0, -2600.0]],
       "overlaps": ["teyvat"],
-      "needs_texture_disambiguation": true
+      "cave_mask": true,
+      "span_candidates": [360, 120, 180],
+      "enabled": true,
+      "zoom_range": [-3, 0],
+      "default": false
     }
   ]
 }
 ```
 
-- `bbox_frame` 由 `size`/`tilesOffset`/`center`/`k₀` 算出，是**派生值**（必须由脚本生成，不手写）
-- `overlaps` 显式声明重叠，`needs_texture_disambiguation` 决定定位时是否要在多个 region 上各跑一次
-- 配置里的 region id 必须能在这里查到，查不到即 `E_CONFIG`
+- `bbox_frame` 由 `size`/`tilesOffset`/`center`/`k₀` 算出，是**派生值**（脚本生成，不手写）
+- `overlaps` 显式声明重叠（双向都要写）；`cave_mask` 决定该层是否默认开径向遮罩
+- `span_candidates` 是该层可能的视野直径候选，第一项为默认；标定/实测后可收紧
+- `enabled` 来自 §2.4 的瓦片探测；`zoom_range` 同样由探测结果收紧
+- 配置里的 region id 必须能在这里查到，查不到即 `E_CONFIG`；`enabled: false` 的 region 不参与匹配
 
 ## 6. 校验流程
 
@@ -276,6 +324,7 @@ flowchart LR
 | V2 尺度一致性 | 两处相距 ≥ 5 km 的位置，比较 frame 距离与游戏内实测距离（跑图/标记） | 相对误差 ≤ 2% |
 | V3 region 隔离 | 地表锚点用地下 region 的瓦片匹配 | 必须**匹配失败或置信度显著低**（否则 `needs_texture_disambiguation` 要重审） |
 | V4 层级一致性 | 同一锚点在 z=-4/-2/-1 的换算结果 | 互差 ≤ 1 m |
+| V5 重叠可分性 | 地表/地下各 20 帧、同一屏幕位置，两套瓦片各跑一次 | 同层 NCC 与异层 NCC 的差 ≥ 0.10（否则 `span_candidates` 与掩膜要重审） |
 
 V2 是唯一不能用底图自身完成的验证，必须有一次真实游戏测量。
 

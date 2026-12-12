@@ -1,6 +1,6 @@
 # 测试与验收
 
-> 版本 v0.3 草案 · 2026-12-12 · 对应 FR-5 / FR-11 / FR-21 / FR-22 / FR-23 / NFR-9
+> 版本 v0.4 草案 · 2026-12-12 · 对应 FR-5 / FR-11 / FR-21 / FR-22 / FR-23 / NFR-9
 
 ## 1. 原则
 
@@ -51,7 +51,9 @@ fixtures/
 | `city-standing` | span=120, rotation=0 | 误差 p95 ≤ 10 m，且 regime 判为 city |
 | `regime-switch` | 前 50 帧 360 → 后 50 帧 120 | ≤ 2 帧完成切档，无跳变 |
 | `rotated-15` | rotation=15° | 判 `rotation_detected`，零发布 |
-| `overlap-region` | 地表/地下瓦片各一半 | region 判别正确率 100%，分差不足时停发 |
+| `overlap-region` | 地表/地下瓦片各一半 | 强证据时切换；分差不足时用连续性选对，**不应停发** |
+| `region-continuity` | 地表/地下纹理几乎相同（同一座桥） | 选"位移最小"的候选，`region` 保持不变，无跳变 |
+| `region-switch-3x` | 地表→地下→渊下宫 | 每次 ≤ 3 s 完成切换，`reason` 字段正确 |
 | `low-texture` | 海面/纯色 | `no_texture` 跳过，不产生误报 |
 | `noisy-blur` | sigma=6, blur=3 | 误差仍 ≤ 10 m |
 | `cross-tile` | 位于瓦片接缝处 | 误差 ≤ 10 m（检查 tilesOffset 折叠是否正确） |
@@ -119,24 +121,24 @@ render(truth=(x, y), region="teyvat", span_m=360, diameter_px=218, *,
 |---|---|---|
 | FR-1 | `test_bus_http.py`：3 客户端并发、坏 body、未知字段、413/415/400 | 全部状态码符合 interfaces.md §2.2；未知字段被忽略 |
 | FR-1 | 同一用例跑 `inproc` 与 `http` | 行为一致（R4） |
-| FR-2 | `test_adapter_leaflet.py`：三点探测仿射、共线报错、回环 | 视野位移 < 1 px |
+| FR-2 | `test_adapter_leaflet.py`：≥5 点投影校验、残差超限自禁用、回环 | 视野位移 < 1 px；残差 > 0.5 px 时拒用 |
 | FR-3 | 真实窗口 100 帧；`kill -STOP` 5 s 恢复；p95 耗时 | 尺寸恒定、p95 < 20 ms、5 s 内恢复 |
 | FR-4 | 1080p profile 用在 1440p 窗口 | 必须拒绝并提示重标定 |
 | FR-5 | `synthetic` 200 帧（open/city 各半，含遮挡/噪声/跨瓦片） | p95 ≤ 10 m，拒答 ≤ 5%，无 > 50 m |
 | FR-21 | `synthetic/rotated-15`、`replay/rotation-follow` | 判 `rotation_detected` 且零发布；0° 用例判锁定 |
 | FR-22 | `synthetic/regime-switch` | ≤ 2 帧切档，无跳变，regime 字段正确 |
-| FR-23 | `mapconfig/webapp-mini.json` 解析；WebP 瓦片解码；`extend` 继承 | region 表齐全、几何正确、瓦片能解码 |
+| FR-23 | `mapconfig/webapp-mini.json` 解析；WebP 瓦片解码；`extend` 继承；真实 `webapp.json` 全量解析 | 全部条目（5 基座 + 37 区域）都有 id/bbox/overlaps/span，几何正确 |
+| FR-14 | `synthetic/region-continuity`、`replay/region-switch-3x` | 连续性判定不误切；10 次切换 ≥ 9 次正确、错位 0 次 |
 | FR-5 | `replay/standing-30s` | p95 ≤ 10 m，无跳变 |
 | FR-6 | 断网模式跑已缓存区域；缓存打满；坏瓦片重下 | 已缓存可用、不崩、重下成功 |
 | FR-7 | `frame↔px` 往返 10k 随机点（各 region） | 误差 ≤ 0.5 m；两处锚点坐标差 ≤ 10 m |
 | q-4 | 留出锚点验证 `k₀`（V1） | `k₀` 与 0.7489 偏差 ≤ 0.5% |
-| FR-8 | 静止 10 min 回放 | 发布次数 ≤ 600，位移全 ≤ 1 m |
+| FR-8 | 静止 10 min 回放 | 发布次数 ≤ 600，位移全 ≤ 2.5 m |
 | FR-9 | 同段密集图标回放，掩膜开/关 | 误匹配帧数 ↓ ≥ 80% |
 | FR-10 | 30 min 回放 + 插入 60 s 全黑 | 无跳变；`stale` 只出现一次 |
 | FR-11 | E2E-1..4（§4.1） | 全绿 |
 | FR-12 | CI 断言 `sources/` 的 import 图不指向 `adapters/` | 违反即失败 |
-| FR-13 | `test_adapter_reject.py`：未知 frame / 未知 region | 拒收 + `adapter.unknown_frame`，无显示 |
-| FR-14 | `replay/region-switch`（切地下图） | 3 s 内切仿射或停更，无错位 |
+| FR-13 | `test_adapter_reject.py`：未知 frame、未知 region | 未知 frame 拒收（`adapter.unknown_frame`）；未知 region 接受但不居中（`adapter.unknown_region`） |
 | FR-15 | 加载 4 个 `bad-*.json` | 全部拒绝，报错指出键名与区间 |
 | FR-16 | `probe` 在 3 种故障注入下的输出 | 能区分「没截到/没匹配上/没送达」 |
 | FR-17 | 日志解析：事件名可聚合；`status` 含 5 项指标 | 通过 |

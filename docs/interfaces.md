@@ -1,6 +1,6 @@
 # 接口契约
 
-> 版本 v0.3 草案 · 2026-12-12
+> 版本 v0.4 草案 · 2026-12-12
 
 五份端口契约 + 一份线上格式，全部可独立替换实现。**伪代码里的类型只是说明，不是要求用 Python。**
 凡是「必须 / 应当 / 可」都有明确含义：必须 = 不合规就拒收；应当 = 允许偏离但要记日志；可 = 可选。
@@ -102,6 +102,7 @@ class Subscription(Protocol):
 | POST | `/position` | 202 | 发布；body 为 Position（`age` 若出现则忽略） |
 | GET | `/stream` | 200 | SSE，见 §2.4 |
 | GET | `/geo?frame=&region=` | 200 | 坐标参照（适配器用）：`k0_m_per_px`、`center`、`bbox_frame`、`zoom` 计划、`epoch` |
+| GET | `/regions` | 200 | 全部 region：`id`、`bbox_frame`、`overlaps`、`enabled`、`span_candidates` |
 | GET | `/health` | 200 | 见 §2.2.2 |
 | GET | `/pos` | 200 | 兼容别名（保留至 M3，M4 删除），等价 `/position` |
 | OPTIONS | 任意 | 204 | CORS 预检 |
@@ -148,6 +149,7 @@ class Subscription(Protocol):
  "last_publish_age": 0.4, "last_publish_seq": 42,
  "known_frames": 1, "subscribers": 2,
  "map": {"ready": true, "cached": 183, "total": 195, "zoom": -4, "epoch": "2026-11"},
+ "region": {"current": "teyvat", "candidates": ["teyvat", "chasm_underground"], "switches": 3},
  "clock_skew_s": 0.0}
 ```
 
@@ -164,7 +166,9 @@ class Subscription(Protocol):
  "bbox_frame": [[-15709.0, -7051.0], [7035.0, 12888.0]],
  "zoom": {"native": [-3, 0], "coarse": -4, "mid": -2, "fine": -1, "min_for_10m": -2},
  "epoch": "2026-11",
- "overlaps": ["chasm_underground"]}
+ "overlaps": ["chasm_underground"],
+ "span_candidates": [360, 120],
+ "cave_mask": false}
 ```
 
 - 未知 `frame`/`region` → `404`
@@ -259,7 +263,7 @@ class MapProvider(Protocol):
     tile_size: int             # 256
     level_offset: int          # 站点 zoom → 瓦片层级：level = z + level_offset（yuanshen = 13）
     def zoom_range(self) -> tuple[int, int]: ...            # 原生可用 zoom，yuanshen = (-3, 0)
-    def regions(self) -> list[RegionInfo]: ...              # id / site_key / bbox_frame / overlaps
+    def regions(self) -> list[RegionInfo]: ...              # 见 §5.1
     def tile_nowait(self, region: str, z: int, x: int, y: int) -> np.ndarray | None: ...
         # 已缓存 → HxWx3 uint8；未缓存 → None，并在后台排入下载
     def prefetch(self, region: str, z: int, tiles: Iterable[tuple[int,int]]) -> None: ...
@@ -274,13 +278,33 @@ class MapProvider(Protocol):
 约束：
 
 - `tile_nowait` **绝不阻塞**（L3）；网络与磁盘都在 fetcher 线程池里
-- 冷启动必须能靠 `prefetch` 预热（localization.md §4.0）；不得要求定位线程同步等网络
+- 冷启动必须能靠 `prefetch` 预热（localization.md §5.0）；不得要求定位线程同步等网络
 - 瓦片必须是 `tile_size × tile_size` RGB；边缘瓦片允许小于 `tile_size`，调用方按 `bbox` 处理
 - `px_to_frame` / `frame_to_px` 必须互逆：`frame_to_px(px_to_frame(p))` 误差 ≤ 0.5 m（FR-7）
 - `X, Y` 是**站点 zoom `z` 下的画布像素**（定义见 geo.md §3.1），不是瓦片内像素
 - `region` 必须存在于 `regions()`；未知 region 抛 `UnknownRegion`，不静默退回默认
 - 缓存不可写时切只读，功能不中断（`map.cache_readonly`）
 - `epoch` 变化必须让缓存目录换名，不静默复用旧瓦片
+
+### 5.1 RegionInfo
+
+```python
+@dataclass(frozen=True)
+class RegionInfo:
+    id: str                      # 稳定的 region id（协议的一部分，改名等于改协议）
+    site_key: str                # 站点原始键，如 "A:LY:CENGYAN_UG"
+    code: str                    # 瓦片目录名
+    extend: str | None           # 继承自哪个基座画布
+    bbox_frame: tuple[tuple[float, float], tuple[float, float]]
+    overlaps: tuple[str, ...]    # 空间重叠的其它 region（双向声明）
+    cave_mask: bool              # 该层是否默认开径向遮罩
+    span_candidates: tuple[int, ...]   # 该层可能的视野直径（米），首项为默认
+    enabled: bool                # 瓦片探测结果
+    zoom_range: tuple[int, int]  # 实际可用 zoom
+```
+
+- `regions()` 返回**全部**条目（含 `enabled: false`）；调用方不得因为"不认识"就崩
+- `id` 必须匹配 `^[a-z0-9][a-z0-9_-]{0,31}$`（站点键里的冒号不能进 id）
 
 第一个实现 `yuanshen-tiles`：
 
@@ -358,6 +382,7 @@ class DisplayAdapter(Protocol):
 ```toml
 [source.genshin-x11]
 frame = "genshin-map"
+region_lock = ""                          # 空 = 自动判别；非空 = 强制该 region（调试用）
 # 注意：fps 只在 [capture.*]，门限只在 [locate]；同名键出现在两段即 E_CONFIG
 
 [capture.x11]
@@ -467,7 +492,8 @@ source_lock = "genshin-x11"        # 唯一允许写总线的 source；空字符
 | `locate.region_ambiguous` | warn | `scores` | 重叠 region 分差不足，停发 |
 | `locate.assumption_broken` | error | `conf_p95` | 前提假设疑似不成立 |
 | `source.state` | info | `from`, `to` | 状态机迁移（唯一的状态事件名） |
-| `source.region_switch` | info | `from`, `to`, `supported` | 地图层切换 |
+| `source.region_switch` | info | `from`, `to`, `ncc`, `reason`（`strong`\|`continuity`） | 地图层切换 |
+| `map.region_probe` | info | `region`, `enabled`, `zoom_range` | 瓦片探测结果（calibrate / epoch 变化时） |
 | `source.frame_dropped` | warn | `count` | 因定位慢丢帧 |
 | `bus.publish` | debug | `seq`, `delta_m`, `stale` | 实际发布 |
 | `bus.public_bind` | warn | `addr` | 监听非回环地址 |
