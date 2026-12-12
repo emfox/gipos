@@ -245,7 +245,10 @@ class LocateCfg:
     track_window_px: int = 16
     mid_window_px: int = 24
     drift_check_s: float = 2.0
+    drift_threshold_m: float = 50.0
+    track_fail_to_relocate: int = 3
     confidence_min: float = 0.55
+    track_confidence_min: float = 0.65
     margin_min: float = 0.08
     agree_m: float = 5.0
     v_max_mps: float = 45.0
@@ -368,7 +371,10 @@ _SCHEMA: dict[str, dict[str, _Spec]] = {
         "track_window_px": _Spec(16, _int(1, 512)),
         "mid_window_px": _Spec(24, _int(1, 512)),
         "drift_check_s": _Spec(2.0, _float(0.2, 60.0)),
+        "drift_threshold_m": _Spec(50.0, _float(1.0, 1000.0)),
+        "track_fail_to_relocate": _Spec(3, _int(1, 20)),
         "confidence_min": _Spec(0.55, _float(0.0, 1.0)),
+        "track_confidence_min": _Spec(0.65, _float(0.0, 1.0)),
         "margin_min": _Spec(0.08, _float(0.0, 1.0)),
         "agree_m": _Spec(5.0, _float(0.0, 1000.0)),
         "v_max_mps": _Spec(45.0, _float(0.0, 200.0)),

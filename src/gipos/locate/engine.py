@@ -123,6 +123,10 @@ class Locator:
         self._pending_jump: tuple[float, float, float, int] | None = None
         self._regime: float | None = None
         self._regime_streak = 0
+        self.mode: str = "cold"          # cold | tracking | relocating
+        self._last_span: float | None = None
+        self._track_failures = 0
+        self._drift_at = 0.0
         self._rotation: RotationVerdict | None = None
         self._rotation_at: float = 0.0
         self._stats = {"frames": 0, "hits": 0, "holds": 0}
@@ -147,6 +151,7 @@ class Locator:
     # ---- 主流程 ----
 
     def locate(self, rgb: np.ndarray) -> LocateResult:
+        """一帧 → 一次定位结果。有历史位置时走跟踪态（只跑精层）。"""
         timings: dict[str, float] = {}
         t_start = time.perf_counter()
         gray = to_gray(rgb)
@@ -163,6 +168,7 @@ class Locator:
         grad = float(gx + gy)
         timings["pre"] = (time.perf_counter() - t_start) * 1000
         if std < self.cfg.tex_min_std or grad < getattr(self.cfg, "tex_min_grad", 2.0):
+            self._on_hold()
             return LocateResult(None, None, self.region.id, None, 0.0, 0.0, "no_texture",
                                 timings, {"std": std, "grad": round(grad, 2)})
 
@@ -170,40 +176,126 @@ class Locator:
             self.prepare()
         assert self.coarse is not None
 
+        self._stats["frames"] += 1
+        if self._last is not None and self.mode != "relocating":
+            tracked = self._track(gray, timings)
+            if tracked is not None:
+                timings["total"] = (time.perf_counter() - t_start) * 1000
+                return tracked
+        return self._relocate(gray, timings, t_start)
+
+    # ---- 跟踪态（TRACKING） ----
+
+    def _track(self, gray: np.ndarray, timings: dict[str, float]) -> LocateResult | None:
+        """已知上一位置：只在 z_fine 开小窗（±v·dt），不跑粗层。"""
+        assert self._last is not None
+        t0 = time.perf_counter()
+        dt = min(max(time.monotonic() - self._last[2], 0.5), 1.0)
+        span = self._last_span or (self.region.span_candidates or self.cfg.span_table_m)[0]
+        # 搜索半径覆盖「半秒位移」：v_max·dt，再留 4 px 余量
+        from ..maps.geo import k0_for
+
+        fine_m_per_px = k0_for() / 2.0**self.cfg.z_fine
+        search_half = int(np.ceil(min(self.cfg.v_max_mps * dt, self.cfg.jump_max_m) / fine_m_per_px)) + 4
+        best = self._fine_at(gray, (self._last[0], self._last[1]), span, search_half)
+        timings["track"] = (time.perf_counter() - t0) * 1000
+        if best is None:
+            self._on_hold()
+            return LocateResult(None, None, self.region.id, span, 0.0, 0.0, "low_conf", timings, {})
+        conf, margin, x, y = best
+        # 跟踪态门更严：已知自己在哪，真匹配应该很强；否则宁可重定位
+        if conf < getattr(self.cfg, "track_confidence_min", 0.65) or margin < self.cfg.margin_min:
+            self._on_hold()
+            return LocateResult(None, None, self.region.id, span, conf, margin, "low_conf", timings, {})
+        self.mode = "tracking"
+        self._accept(x, y, conf, span)
+        self._stats["hits"] += 1
+        self._maybe_drift_check(gray, x, y, conf, span, timings)
+        return LocateResult(x, y, self.region.id, span, conf, margin, "hit", timings, {})
+
+    def _maybe_drift_check(
+        self, gray: np.ndarray, x: float, y: float, conf: float, span: float, timings: dict[str, float]
+    ) -> None:
+        """每 drift_check_s 用（单档）粗层校验一次，防止「卡在错误位置自我确认」。"""
+        now = time.monotonic()
+        if now - self._drift_at < self.cfg.drift_check_s:
+            return
+        self._drift_at = now
+        t0 = time.perf_counter()
+        coarse = self._coarse_search(gray, [span])
+        timings["drift"] = (time.perf_counter() - t0) * 1000
+        if not coarse:
+            return
+        best_score, best_span, row, col = coarse[0]
+        if best_score < self.cfg.confidence_min:
+            return
+        fx, fy = self.coarse.frame_at(
+            row + template_px(best_span, self.cfg.z_sweep) / 2.0,
+            col + template_px(best_span, self.cfg.z_sweep) / 2.0,
+            self.region,
+        )
+        drift_m = float(np.hypot(fx - x, fy - y))
+        if drift_m > getattr(self.cfg, "drift_threshold_m", 50.0) and best_score >= conf + 0.02:
+            self.mode = "relocating"
+            if self.log is not None:
+                self.log.emit("locate.relocate", reason="drift", ms=round(timings.get("drift", 0.0), 1))
+
+    # ---- 重定位（COLD / RELOCATING） ----
+
+    def _relocate(self, gray: np.ndarray, timings: dict[str, float], t_start: float) -> LocateResult:
         spans = list(self.region.span_candidates or self.cfg.span_table_m)
         t0 = time.perf_counter()
         coarse_results = self._coarse_search(gray, spans)
         timings["coarse"] = (time.perf_counter() - t0) * 1000
         if not coarse_results:
+            timings["total"] = (time.perf_counter() - t_start) * 1000
+            self._on_hold()
             return LocateResult(None, None, self.region.id, None, 0.0, 0.0, "ambiguous", timings, {})
 
         t0 = time.perf_counter()
         ambiguous = {"flag": False}
         best = self._fine_search(gray, coarse_results, spans, timings, ambiguous)
         timings["fine"] = (time.perf_counter() - t0) * 1000
-
         timings["total"] = (time.perf_counter() - t_start) * 1000
-        self._stats["frames"] += 1
         if best is None:
-            self._stats["holds"] += 1
+            self._on_hold()
             reason = "ambiguous" if ambiguous["flag"] else "low_conf"
             return LocateResult(None, None, self.region.id, None, 0.0, 0.0, reason, timings, {})
 
         conf, margin, x, y, span = best
         if conf < self.cfg.confidence_min or margin < self.cfg.margin_min:
-            self._stats["holds"] += 1
+            self._on_hold()
             return LocateResult(None, None, self.region.id, span, conf, margin, "low_conf", timings, {})
         if self._last is not None:
             dt = min(max(time.monotonic() - self._last[2], 0.5), 1.0)
             gate = min(self.cfg.v_max_mps * dt, self.cfg.jump_max_m)
-            dist = float(np.hypot(x - self._last[0], y - self._last[1]))
-            if dist > gate:
+            if float(np.hypot(x - self._last[0], y - self._last[1])) > gate:
                 if not self._confirm_jump(x, y, conf):
                     return LocateResult(None, None, self.region.id, span, conf, margin, "jump", timings, {})
-        self._last = (x, y, time.monotonic())
+        self.mode = "tracking"
+        self._accept(x, y, conf, span)
         self._stats["hits"] += 1
         self._maybe_check_rotation(gray, gray, x, y, span)
         return LocateResult(x, y, self.region.id, span, conf, margin, "hit", timings, {})
+
+    def _accept(self, x: float, y: float, conf: float, span: float) -> None:
+        self._last = (x, y, time.monotonic())
+        self._last_span = span
+        self._track_failures = 0
+
+    def _on_hold(self) -> None:
+        """记录一次"没发新位置"。有历史位置时累计失败，够数就转重定位。"""
+        self._stats["holds"] += 1
+        if self._last is None:
+            return
+        self._track_failures += 1
+        # 跟丢了就立刻允许下一帧做漂移校验（50–90 ms），不必等满 drift_check_s
+        self._drift_at = 0.0
+        threshold = getattr(self.cfg, "track_fail_to_relocate", 3)
+        if self._track_failures >= threshold and self.mode != "relocating":
+            self.mode = "relocating"
+            if self.log is not None:
+                self.log.emit("locate.relocate", reason="track_fail")
 
     # ---- 粗层 ----
 
@@ -238,6 +330,30 @@ class Locator:
 
     # ---- 精层 ----
 
+    def _fine_at(
+        self,
+        gray: np.ndarray,
+        center: tuple[float, float],
+        span: float,
+        search_half: int,
+    ) -> tuple[float, float, float, float] | None:
+        """在 frame 点 center 附近做一次 z_fine 掩膜 NCC，返回 (conf, margin, x, y)。"""
+        tpl_px = template_px(span, self.cfg.z_fine)
+        half = search_half + tpl_px // 2 + 2
+        window = build_window(self.region, self.provider, self.cfg.z_fine, center, half, log=self.log)
+        if window.tiles_ok == 0:
+            return None
+        tpl = resize_for_match(gray, tpl_px, tpl_px)
+        mask = resize_mask(self.mask, tpl_px, tpl_px)
+        score, _ = ncc_map(window.image, tpl, mask=mask, backend=self.backend)
+        value, (r, c) = peak(score)
+        peaks = top_k(score, k=2, min_distance=max(4, tpl_px // 2))
+        margin = float(peaks[0][0] - peaks[1][0]) if len(peaks) > 1 else float(peaks[0][0])
+        px = window.origin_px[0] + c + tpl_px / 2.0
+        py = window.origin_px[1] + r + tpl_px / 2.0
+        x, y = self.region.px_to_frame(px, py, self.cfg.z_fine)
+        return (float(value), margin, float(x), float(y))
+
     def _fine_search(
         self,
         gray: np.ndarray,
@@ -263,28 +379,15 @@ class Locator:
                 col + template_px(span, self.cfg.z_sweep) / 2.0,
                 self.region,
             )
-            tpl_px = template_px(span, self.cfg.z_fine)
-            # 粗层量化误差（±2 粗像素）换算到精层搜索半径，再加半秒位移的余量
             from ..maps.geo import k0_for
 
             coarse_m_per_px = k0_for() / 2.0**self.cfg.z_sweep
             fine_m_per_px = k0_for() / 2.0**self.cfg.z_fine
-            coarse_err_px = 2.0
-            search_half = int(np.ceil((coarse_err_px * coarse_m_per_px) / fine_m_per_px)) + 4
-            half = search_half + tpl_px // 2 + 2
-            window = build_window(self.region, self.provider, self.cfg.z_fine, (fx, fy), half, log=self.log)
-            if window.tiles_ok == 0:
+            search_half = int(np.ceil((2.0 * coarse_m_per_px) / fine_m_per_px)) + 4
+            got = self._fine_at(gray, (fx, fy), span, search_half)
+            if got is None:
                 continue
-            tpl = resize_for_match(gray, tpl_px, tpl_px)
-            mask = resize_mask(self.mask, tpl_px, tpl_px)
-            score, _ = ncc_map(window.image, tpl, mask=mask, backend=self.backend)
-            value, (r, c) = peak(score)
-            # margin 必须在「不同位置」之间算：至少隔半个模板，否则相邻平移仍是同一个峰
-            peaks = top_k(score, k=2, min_distance=max(4, tpl_px // 2))
-            margin = float(peaks[0][0] - peaks[1][0]) if len(peaks) > 1 else float(peaks[0][0])
-            px = window.origin_px[0] + c + tpl_px / 2.0
-            py = window.origin_px[1] + r + tpl_px / 2.0
-            x, y = self.region.px_to_frame(px, py, self.cfg.z_fine)
+            value, margin, x, y = got
             entry = (float(value), float(margin), float(x), float(y), float(span))
             verified.append(entry)
             if best is None or entry[0] > best[0]:
@@ -366,12 +469,15 @@ class Locator:
     def health(self) -> dict[str, object]:
         return {
             "region": self.region.id,
+            "mode": self.mode,
             "state": "locating",
             "frames": self._stats["frames"],
             "hits": self._stats["hits"],
             "holds": self._stats["holds"],
             "rotation": self._rotation.as_dict() if self._rotation else None,
             "coarse_ready": None if self.coarse is None else self.coarse.coverage,
+            "track_failures": self._track_failures,
+            "last_span": self._last_span,
         }
 
     def rotation_locked(self) -> bool:

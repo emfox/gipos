@@ -145,13 +145,18 @@ tpl_px(z, span_m) = span_m · 2^z / k₀        # k₀ = 0.7489 m/px（z=0）
 
 ### 5.1 跟踪模式（TRACKING）
 
-已知上一位置时**不跑粗层**，直接在 z=−1 上开 ±16 px 窗口（≈ ±24 m）做一次 FFT NCC：
+已知上一位置时**不跑粗层**，直接在 z=−1 上开窗：窗口半径 = `min(v_max·dt, jump_max)/m_per_px + 4`，
+`dt = clamp(now − last_accept, 0.5, 1.0)`，最大 ≈ ±34 px（±51 m），窗口 ≈ 305²。
 
-- 命中（`ncc ≥ 0.55` 且 margin 达标）→ 发位置
-- 连续 3 次不命中 → 转 RELOCATING，同时保持 `stale=true`
+- 命中门比重定位更严：`track_confidence_min = 0.65`（已知自己在哪，真匹配应该更强）
+- 累计 3 次不命中 → 转 RELOCATING（同时保持 `stale=true`）
+- 每 `drift_check_s = 2 s` 用**单档**粗层校验一次：粗层最佳位置与跟踪位置差 > `drift_threshold_m = 50 m`
+  且粗层分数 ≥ 当前 conf + 0.02 → 转 RELOCATING（防止「卡在错误位置还自我确认」）
+- 跟丢时把 `_drift_at` 清零，下一帧立刻做漂移校验，不必等满 2 s（传送 ~2–3 帧就能重新捕获）
 
-每 2 s 顺带跑一次粗层做漂移校验：若粗层最佳位置与当前跟踪位置差 > 50 m 且粗层分数更高，
-转 RELOCATING（防止"卡在错误位置还自我确认"）。
+实测（合成画布 8000 m，瓦片预热）：跟踪态 **p50 61.5 ms / p95 66.3 ms**（305² 窗口、带掩膜），
+重定位态预热后 65 ms（粗层 5 ms 因为该校验画布只有 334²）；真实 teyvat 的粗层是 93 ms，
+所以真机重定位约 160–250 ms、跟踪约 60–70 ms。
 
 ### 5.2 全局模式（COLD / RELOCATING）
 
@@ -285,7 +290,7 @@ candidates = 按优先级裁剪到 region_candidates_max = 4
 | 粗 B（top-K 局部验证） | 16 ms | 30 ms | K=20，每候选 ≈1 ms |
 | 精（z=−1 局部，带掩膜） | 36 ms | 40 ms | 实测 36.4 ms |
 | region 判别 / 后处理 | 5 ms | 30 ms | 重叠区多跑一路 |
-| **合计 p95** | **≤ 120 ms**（跟踪：只跑精层） | **≤ 330 ms**（重定位：粗A+粗B+精） | 与 NFR-4 对齐 |
+| **合计 p95** | **≤ 120 ms**（跟踪：只跑精层，实测 66.3 ms） | **≤ 330 ms**（重定位：粗 A + 多候选精搜，真机估 160–250 ms） | 与 NFR-4 对齐 |
 
 - 稳态（TRACKING）远低于 NFR-4 的 120 ms p95；重定位每 2 s 最多一次，不影响 p95
 - 超预算处置顺序：降 `drift_check_s` → 降 `coarse_topk` → 降 `fps`，每步记 `locate.budget_exceeded`
@@ -322,9 +327,12 @@ coarse_verify_topk   = 6      # 精层最多验证几个粗候选（同一峰只
 track_window_px      = 16            # z_fine 上的跟踪窗口（±24 m）
 mid_window_px        = 24
 drift_check_s        = 2.0
+drift_threshold_m    = 50.0
+track_fail_to_relocate = 3
 
 # 判据
 confidence_min       = 0.55
+track_confidence_min  = 0.65   # 跟踪态更严
 margin_min           = 0.08
 agree_m              = 5.0
 v_max_mps            = 45.0

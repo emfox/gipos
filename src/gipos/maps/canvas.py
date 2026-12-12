@@ -157,6 +157,17 @@ def build_window(
         tx0 * (TILE_SIZE // factor) + 0.5,
         ty0 * (TILE_SIZE // factor) + 0.5,
     )
+    # 裁到请求的 side×side：拼图按整瓦片来，但 NCC 只需这一块窗口
+    side_z = side // factor
+    cx_z = (cx - (tx0 * TILE_SIZE + 0.5)) / factor + 0.5
+    cy_z = (cy - (ty0 * TILE_SIZE + 0.5)) / factor + 0.5
+    row0 = int(round(cy_z - side_z / 2.0))
+    col0 = int(round(cx_z - side_z / 2.0))
+    row0 = max(0, min(row0, max(0, image.shape[0] - side_z)))
+    col0 = max(0, min(col0, max(0, image.shape[1] - side_z)))
+    image = image[row0 : row0 + side_z, col0 : col0 + side_z].copy()
+    valid = valid[row0 : row0 + side_z, col0 : col0 + side_z].copy()
+    origin = (origin[0] + col0, origin[1] + row0)
     return CanvasImage(region.id, z, image, valid, origin, total, ok)
 
 
