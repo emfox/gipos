@@ -28,11 +28,22 @@ class RegionsTest(unittest.TestCase):
         self.data, self.regions = load_mini()
         self.by_id = {r.id: r for r in self.regions}
 
-    def test_entries_without_code_are_skipped(self):
-        # 站点里 3 个基座 + 3 个插件；其中两个条目没有 code（无法取瓦片）→ 跳过
+    def test_plugins_are_not_regions(self):
+        # 实测：plugins 是 UI 元数据不是画布；只有 tiles 进 region 表
         self.assertEqual(len(self.regions), 4)
+        for region in self.regions:
+            self.assertNotEqual(region.site_key, "A:ONLY_UI")
+
+    def test_entries_without_code_are_skipped(self):
+        # 提瓦特-base1 只有几何、没有 code（无法取瓦片）→ 跳过
         self.assertNotIn("teyvat_detail", self.by_id)
-        self.assertIn("qd1", self.by_id)  # A:APPLE 自己有 code，继承金苹果画布几何
+        self.assertIn("qd0", self.by_id)
+
+    def test_all_tile_entries_are_ingested(self):
+        # 4 个有 code 的 tiles 条目；base1 无 code 被跳过
+        self.assertEqual(
+            {r.id for r in self.regions}, {"teyvat", "qd0", "chasm_underground", "enkanomiya"}
+        )
 
     def test_known_aliases(self):
         self.assertIn("teyvat", self.by_id)
@@ -114,7 +125,7 @@ class RegionsTest(unittest.TestCase):
 
     def test_missing_extend_target(self):
         data = json.loads(MINI.read_text(encoding="utf-8"))
-        data["plugins"]["A:LY:CENGYAN_UG"]["extend"] = "不存在的基座"
+        data["tiles"]["A:LY:CENGYAN_UG"]["extend"] = "不存在的基座"
         with self.assertRaises(MapError):
             parse_webapp(data)
 

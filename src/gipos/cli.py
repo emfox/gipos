@@ -44,6 +44,8 @@ def build_parser() -> argparse.ArgumentParser:
     cal.add_argument("--window-mode", default="borderless", choices=("borderless", "windowed"))
     cal.add_argument("--game-version", default="")
     cal.add_argument("--roi", default=None, help="x,y,w,h override")
+    cal.add_argument("--geo", action="store_true", help="only build regions.json/geo.json (needs network)")
+    cal.add_argument("--no-probe", action="store_true", help="skip tile probing when building geo")
 
     probe = sub.add_parser("probe", help="capture N frames and print a diagnosis")
     probe.add_argument("--frames", type=int, default=10)
@@ -114,6 +116,11 @@ def main(argv: list[str] | None = None) -> int:
 
 def _dispatch(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
     if args.command == "calibrate":
+        if args.geo:
+            from .diag.geo_cmd import run_geo_build
+
+            run_geo_build(cfg, log=log, probe=not args.no_probe, as_json=args.json)
+            return EXIT_OK
         from .diag.calibrate import format_summary, run_calibrate
 
         roi = None

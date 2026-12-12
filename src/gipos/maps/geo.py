@@ -60,10 +60,14 @@ def frame_to_px(
     return ((x / k0 + canvas.center[0]) * scale, (-y / k0 + canvas.center[1]) * scale)
 
 
-def bbox_frame(canvas: Canvas, frame: str = "genshin-map") -> tuple[tuple[float, float], tuple[float, float]]:
-    """由画布几何导出的 frame 包围盒（派生值，不手写）。"""
-    x0, y0 = canvas.tiles_offset
-    x1, y1 = x0 + canvas.size[0], y0 + canvas.size[1]
+def canvas_bbox_frame(canvas: Canvas, frame: str = "genshin-map") -> tuple[tuple[float, float], tuple[float, float]]:
+    """画布 [0, size] 的 frame 包围盒（派生值，不手写）。
+
+    实测（G5）：站点画布原点在 latlng=(0,0)，`tilesOffset` 不参与画布↔瓦片换算，
+    因此这里也用 0..size，而不是 tilesOffset..tilesOffset+size。
+    """
+    x0, y0 = 0.0, 0.0
+    x1, y1 = canvas.size[0], canvas.size[1]
     # 画布像素 → frame：x = k0 * (px - center)
     fx0, fy0 = px_to_frame(x0, y1, canvas, 0, frame)  # 左下
     fx1, fy1 = px_to_frame(x1, y0, canvas, 0, frame)  # 右上
@@ -71,11 +75,12 @@ def bbox_frame(canvas: Canvas, frame: str = "genshin-map") -> tuple[tuple[float,
 
 
 def tile_of_canvas(x_px: float, y_px: float, canvas: Canvas, tile_size: int = 256) -> tuple[int, int]:
-    """画布像素（z=0）→ 瓦片坐标。"""
-    return (
-        int((x_px - canvas.tiles_offset[0]) // tile_size),
-        int((y_px - canvas.tiles_offset[1]) // tile_size),
-    )
+    """画布像素（任意 z）→ 瓦片坐标。
+
+    **实测修正（G5）**：瓦片网格锚在 latlng=(0,0)，即 tile = floor(canvas_px / 256)，
+    与 `tilesOffset` 无关。`tilesOffset` 只影响站点自己的图层摆放（见 geo.md §1.2 注）。
+    """
+    return (int(x_px // tile_size), int(y_px // tile_size))
 
 
 def zoom_for_meters_per_px(target_m_per_px: float, frame: str = "genshin-map") -> int:

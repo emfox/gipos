@@ -28,8 +28,8 @@
 | **G2** | q-1 方向检测阈值 | M1：`calibrate` 只记录 `rotation_mode`；M2：定位接入后用角度扫描判定 | 0° 分数 ≥ 0.6 且领先其它角度 ≥ 0.05 | 调 `rotation_margin`/角度步长；仍不可靠则默认 `rotation_check = assume_fixed` + 每 10 min 警告 | localization.md §3.2 / §10 | 否 |
 | **G3** | q-3 span 实测 | M2，每个场景（野外/城区/地下/渊下宫/活动图）各 20 帧 | 该场景最优 span 的 NCC 显著高于其它候选（≥ 0.05） | 回填该 region 的 `span_candidates`（允许 180/240/480 等未列值） | localization.md §4.1；regions.json | 阻塞 M2 的"两档都命中"判据 |
 | **G4** | q-2 重叠可分性（V5） | M2 末，地表/地下各 20 帧 | 同层 NCC − 异层 NCC ≥ 0.10 | 收紧 `region_strong_margin`，主判据退化为几何连续性（§7.3 第 2 级）；仍不行则该区标记"仅连续性可用" | localization.md §7.3；geo.md §6.2 V5 | 否（有兜底） |
-| **G5** | q-6 `tilesOffset` 语义 | M1，`calibrate --geo` 首次运行 | 3 个瓦片边界地标误差 ≤ 1 px | 修正 geo.md §3.1 的瓦片→画布公式与生成器（**这是唯一允许改结构的门**，改完需重跑 G1） | geo.md §1.2 / §3.1 | 阻塞 M2 的坐标正确性 |
-| **G6** | q-5 层级范围 | M1/M2，瓦片探测（geo.md §2.4） | 每 region 的 `zoom_range` 与探测结果一致 | 更新 `zoom_range`；`z_coarse/z_mid/z_fine` 若越界则整体平移 | geo.md §3.3；regions.json | 否 |
+| **G5** | q-6 `tilesOffset` 语义 | ✅ 2026-12-12（真实站点） | 瓦片→画布公式能取到已知瓦片 | 实测 `tile = floor(canvas/256)`、`tilesOffset` 不参与；已改 geo.md §3.1 与实现 | geo.md §1.2 / §3.1 | ~~阻塞 M2~~ 已关闭（需重跑 G1） |
+| **G6** | q-5 层级范围 | 🟡 2026-12-12：twt702 实测 10–13 可用、404 表示空块；各 region 的 `zooms_ok` 已写入表 | 每 region 的 `zoom_range` 与探测一致 | 采样 3×3 探测；404 记空块标记 10 min；`z_coarse` 仍取 −4（本地降采样） | geo.md §2.4 / §3.3 | 否 |
 | **G7** | q-7 窗口类名 | ✅ 2026-12-12（M1，真实游戏窗口） | 默认正则能命中 | 实测 `WM_CLASS=steam_app_4064397919`、标题为空 → 默认正则改为 `(?i)(yuan.?shen\|genshin\|steam_app_)` | capture.md §3；interfaces.md §7.2 | ~~阻塞 M1~~ 已关闭 |
 | **G8** | q-8 Wayland 深度 | M1（尝试）/ M4（承诺） | 能取到整屏帧并裁 ROI | 支持矩阵降级为"仅整屏共享"；不做窗口级承诺 | requirements.md §5.1；capture.md §4.2 | 否 |
 | **G9** | q-9 numpy FFT 性能 | M2，500 帧回放基准 | 跟踪态 p95 ≤ 120 ms、重定位 ≤ 330 ms | 依次：降 `drift_check_s` → 降 `coarse_topk` → 降 fps → 引 OpenCV（D6 改） | localization.md §9 / D6 | 阻塞 NFR-1/NFR-4 |

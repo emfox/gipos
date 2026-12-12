@@ -51,7 +51,7 @@ level 11–13 才是真 PNG。取瓦片必须**嗅探 magic bytes**，不能信�
 | `code` | 瓦片目录名 | URL 里的 `{code}` |
 | `size` | 画布在 **zoom 0** 下的像素尺寸 | 不是米；`26624 = 104×256` 是整瓦片 |
 | `center` | 画布投影平移量 | `project` 用它：`画布像素 = latlng + center` |
-| `tilesOffset` | 瓦片网格原点在画布坐标中的偏移 | 实测 `[-17408,-10240] = [-68×256, -40×256]`；**语义由代码反推，非官方文档** |
+| `tilesOffset` | 图层摆放偏移 | **实测（G5）：不参与画布↔瓦片换算**；`tile = floor(canvas/256)`，网格锚在 latlng=(0,0)。该字段保留给站点自己的图层定位 |
 | `extension` | 图片格式 | 不可信，见 §1.1 |
 | `extend` | **继承自哪个基座画布**（注意没有 `sion`） | 与 `extension` 是两个字段，容易看错 |
 | `settings.center` / `settings.zoom` | 该区域的默认视点与默认缩放 | 仅界面用，与换算无关 |
@@ -121,12 +121,16 @@ Genshin-Helper 的换算表注释也独立印证了这点：`lat = +X East, lng 
 `region` 是同一 frame 内的**地图层**。它们**共享同一 latlng 空间**（因此坐标可直接比较），
 但各自有不同的画布几何、瓦片集、以及**同一块地面上不同的贴图**。
 
-**策略：最大可能支持**（q-2 的定案）。站点 `webapp.json` 里的 **5 个基座画布 + 37 个区域条目全部入库**，
-不做人工挑选；能不能用由「瓦片探测」决定，不由我们猜。
+**策略：最大可能支持**（q-2 的定案）。但**实测修正（2026-12-12）**：
+- 图层只来自 `tiles`（40 条，每条一套瓦片）；`plugins`（37 条）是**地下层级/标记的 UI 元数据**
+  （`extra`/`extraConfig`/`overlay`/`overlayConfig`），**不是画布**，不能当 region
+- 同 `code` + 同几何的条目是同一图层的“子区域视图”（如 `a_dq_1`），**按瓦片集去重**，
+  被合并的 id 记进 `aliases`
+- 实测结果：40 条 `tiles` → 无 code 的跳过 → 去重后 **11 个真实图层**（`teyvat` 吸收 27 个子区域别名）
 
 | region id | 站点键 | 性质 | 说明 |
 |---|---|---|---|
-| `teyvat` | `提瓦特-base0`（`twt702`） | 基座 | 地表大世界（默认） |
+| `teyvat` | `提瓦特-base0`（`twt702`） | 基座 | 地表大世界（默认）；`aliases` 里有 27 个子区域视图 |
 | `teyvat_detail` | `提瓦特-base1` | 基座 | 另一套画布，用途待查明（q-13）；`enabled: false` 直到验证 |
 | `chasm_underground` | `A:LY:CENGYAN_UG`（`cyjy`，extend base0） | 重叠 | 层岩巨渊地下；与地表**空间重叠**，靠纹理 + 连续性判别 |
 | `enkanomiya` | `A:NDKL:SY`（`moon2`） | 独立 | 渊下宫 |
@@ -143,8 +147,8 @@ Genshin-Helper 的换算表注释也独立印证了这点：`lat = +X East, lng 
 2. 否则用 `code`（如 `cyjy`、`moon2`）作为 id；`code` 重复时后缀 `_2`、`_3`
 3. id 一旦发布**不再改**（改 id 等于改协议）；站点键变化只更新 `site_key`
 
-所有条目都必须带：`bbox_frame`（派生）、`overlaps`（声明重叠）、`cave_mask`（是否有径向压暗）、
-`span_candidates`（该层可能的视野直径）、`enabled`（瓦片探测结果）。
+所有条目都必须带：`bbox_frame`（派生）、`bbox_source`（bounds/size）、`overlaps`（声明重叠）、
+`cave_mask`、`span_candidates`、`enabled`、`zooms_ok`、`aliases`。
 
 规则：
 
@@ -180,12 +184,16 @@ cx(z) = (lat + center[0]) · 2^z
 cy(z) = (lng + center[1]) · 2^z
 ```
 
-瓦片像素与画布像素（在 zoom 0 上）：
+瓦片像素与画布像素（任意 zoom）：
 
 ```
-画布x(0) = tilesOffset[0] + 256·tx + px      px ∈ [0,256)
-画布y(0) = tilesOffset[1] + 256·ty + py      py ∈ [0,256)
+canvas_x = 256·tx + px        px ∈ [0,256)
+canvas_y = 256·ty + py        py ∈ [0,256)
 ```
+
+**实测修正（G5，2026-12-12）**：`tilesOffset` 不参与上式。验证方式：对 twt702 的 level 10–13
+请求 `tiles_twt702/{level}/{x}_{y}.png`，latlng(0,0) 附近的瓦片 (13,27) 为 200，
+而按 `tilesOffset+size/2` 推算的 (59,52) 与 (127,92) 都是 404；按 `canvas/256` 推算的点全部落在 200 的范围内。
 
 校验（必须成立，启动时断言）：`size` 与 `tilesOffset` 定义的矩形能完整覆盖该 region 的 bbox；
 提瓦特：`x ∈ [-17408, 12962]`、`y ∈ [-10240, 16384]`。
@@ -304,7 +312,8 @@ ty = floor( ( cy(0) − tilesOffset[1] ) / 256 )
 }
 ```
 
-- `bbox_frame` 由 `size`/`tilesOffset`/`center`/`k₀` 算出，是**派生值**（脚本生成，不手写）
+- `bbox_frame` 由 `bounds`（站点给的 latlng 矩形，**优先**）或 `size`/`center`/`k₀`（兜底）算出，
+  是**派生值**（脚本生成，不手写）；`bbox_source` 记录用了哪一种
 - `overlaps` 显式声明重叠（双向都要写）；`cave_mask` 决定该层是否默认开径向遮罩
 - `span_candidates` 是该层可能的视野直径候选，第一项为默认；标定/实测后可收紧
 - `enabled` 来自 §2.4 的瓦片探测；`zoom_range` 同样由探测结果收紧

@@ -6,6 +6,7 @@
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import re
 from dataclasses import dataclass, field
@@ -51,8 +52,11 @@ class Region:
     span_candidates: tuple[float, ...] = (360.0, 120.0)
     enabled: bool = True
     zoom_range: tuple[int, int] = (-3, 0)
+    extension: str = "png"
     default: bool = False
     bbox: tuple[tuple[float, float], tuple[float, float]] = ((0.0, 0.0), (0.0, 0.0))
+    bbox_source: str = "size"  # bounds | size
+    aliases: tuple[str, ...] = ()  # 同图层的其它站点条目 id（被去重合并）
 
     # ---- 几何 ----
 
@@ -76,10 +80,13 @@ class Region:
             "site_key": self.site_key,
             "code": self.code,
             "extend": self.extend,
+            "extension": self.extension,
             "center": list(self.center),
             "size": list(self.size),
             "tiles_offset": list(self.tiles_offset),
             "bbox_frame": [list(self.bbox[0]), list(self.bbox[1])],
+            "bbox_source": self.bbox_source,
+            "aliases": list(self.aliases),
             "overlaps": list(self.overlaps),
             "cave_mask": self.cave_mask,
             "span_candidates": list(self.span_candidates),
@@ -96,6 +103,7 @@ class Region:
             site_key=str(data.get("site_key", data["id"])),
             code=str(data["code"]),
             extend=data.get("extend"),
+            extension=str(data.get("extension") or "png"),
             center=tuple(float(v) for v in data["center"]),  # type: ignore[arg-type]
             size=tuple(float(v) for v in data["size"]),  # type: ignore[arg-type]
             tiles_offset=tuple(float(v) for v in data["tiles_offset"]),  # type: ignore[arg-type]
@@ -109,6 +117,8 @@ class Region:
                 (float(bbox[0][0]), float(bbox[0][1])),
                 (float(bbox[1][0]), float(bbox[1][1])),
             ),
+            bbox_source=str(data.get("bbox_source") or "size"),
+            aliases=tuple(data.get("aliases") or ()),
         )
 
 
@@ -129,13 +139,13 @@ def parse_webapp(
     if not isinstance(tiles, Mapping) or not isinstance(plugins, Mapping):
         raise MapError("webapp.json: 'tiles'/'plugins' must be objects")
 
+    # 实测（2026-12-12）：地层画布全部在 `tiles`（40 条）；
+    # `plugins`（37 条）是地下层级/标记的 UI 元数据（extra/overlay/overlayConfig），
+    # 不是画布，绝不能当 region 用。这里只把 tiles 作为 region 来源。
     entries: dict[str, Mapping[str, Any]] = {}
     for key, entry in tiles.items():
         if isinstance(entry, Mapping):
             entries[str(key)] = entry
-    for key, entry in plugins.items():
-        if isinstance(entry, Mapping):
-            entries.setdefault(str(key), entry)
 
     disabled_set = set(disabled)
     used: set[str] = set()
@@ -153,7 +163,7 @@ def parse_webapp(
             raise
         region_id = _make_id(site_key, entry, alias_map, used)
         overrides = _override_for(region_id)
-        bbox = geo.bbox_frame(geom["canvas"])
+        bbox = _bbox_from_entry(entry, geom["canvas"])
         out.append(
             Region(
                 id=region_id,
@@ -168,12 +178,34 @@ def parse_webapp(
                 span_candidates=tuple(overrides.get("span_candidates", (360.0, 120.0))),
                 enabled=region_id not in disabled_set,
                 zoom_range=tuple(geom["zoom_range"]),  # type: ignore[arg-type]
+                extension=geom["extension"],
                 default=(site_key == "提瓦特-base0"),
                 bbox=bbox,
+                bbox_source=geom["bbox_source"],
             )
         )
     if not out:
         raise MapError("webapp.json: no region entries found")
+    return _dedupe_by_tileset(out)
+
+
+def _dedupe_by_tileset(regions: list[Region]) -> list[Region]:
+    """同 code + 同几何 = 同一个图层（站点里有大量“子区域视图”，如 a_dq_1），只保留一条。
+
+    保留优先级：有别名 > 被其它条目 extend 的基座 > id 更短。
+    """
+    groups: dict[tuple[str, tuple[float, float], tuple[float, float]], list[Region]] = {}
+    for region in regions:
+        key = (region.code, region.center, region.size)
+        groups.setdefault(key, []).append(region)
+    out: list[Region] = []
+    for group in groups.values():
+        group.sort(key=lambda r: (0 if r.id in DEFAULT_ALIASES.values() else 1, len(r.id), r.id))
+        keep = group[0]
+        if len(group) > 1:
+            keep = dataclasses.replace(keep, aliases=tuple(sorted(r.id for r in group[1:])))
+        out.append(keep)
+    out.sort(key=lambda r: r.id)
     return out
 
 
@@ -187,6 +219,21 @@ _REGION_OVERRIDES: dict[str, dict[str, Any]] = {
     },
     "enkanomiya": {"span_candidates": (360.0, 120.0)},
 }
+
+
+def _bbox_from_entry(entry: Mapping[str, Any], canvas: geo.Canvas) -> tuple[tuple[float, float], tuple[float, float]]:
+    """region 的 frame 包围盒：优先用站点给的 latlng `bounds`，否则用画布 0..size。"""
+    bounds = entry.get("bounds")
+    if isinstance(bounds, (list, tuple)) and len(bounds) == 2:
+        try:
+            (lat0, lng0), (lat1, lng1) = bounds
+            k0 = geo.k0_for()
+            xs = sorted((k0 * float(lat0), k0 * float(lat1)))
+            ys = sorted((-k0 * float(lng0), -k0 * float(lng1)))
+            return ((xs[0], ys[0]), (xs[1], ys[1]))
+        except (TypeError, ValueError):
+            pass
+    return geo.canvas_bbox_frame(canvas)
 
 
 def _override_for(region_id: str) -> dict[str, Any]:
@@ -237,6 +284,7 @@ def resolve_geometry(
         "extend": entry.get("extend"),
         "extension": str(merged["extension"]),
         "zoom_range": (-3, 0),
+        "bbox_source": "bounds" if isinstance(entry.get("bounds"), (list, tuple)) else "size",
     }
 
 

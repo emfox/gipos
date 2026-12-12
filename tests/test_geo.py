@@ -32,12 +32,19 @@ class GeoTest(unittest.TestCase):
                 self.assertLessEqual(abs(x2 - x), 0.5)
                 self.assertLessEqual(abs(y2 - y), 0.5)
 
-    def test_bbox_matches_spec(self):
-        (x0, y0), (x1, y1) = geo.bbox_frame(TEYVAT)
-        self.assertAlmostEqual(x0, -15709.0, delta=1.0)
-        self.assertAlmostEqual(x1, 7035.0, delta=1.0)
-        self.assertAlmostEqual(y0, -7051.0, delta=1.0)
-        self.assertAlmostEqual(y1, 12888.0, delta=1.0)
+    def test_canvas_bbox_uses_zero_origin(self):
+        # 实测 G5：画布原点在 latlng(0,0)，tilesOffset 不参与换算
+        (x0, y0), (x1, y1) = geo.canvas_bbox_frame(TEYVAT)
+        self.assertAlmostEqual(x0, -3568.0 * 0.7489, delta=0.5)
+        self.assertAlmostEqual(x1, (30370.0 - 3568.0) * 0.7489, delta=0.5)
+        self.assertAlmostEqual(y0, -(26624.0 - 6969.0) * 0.7489, delta=0.5)
+        self.assertAlmostEqual(y1, 6969.0 * 0.7489, delta=0.5)
+
+    def test_tile_index_is_anchored_at_latlng_zero(self):
+        # tile = floor(canvas/256)，与 tilesOffset 无关
+        self.assertEqual(geo.tile_of_canvas(0, 0, TEYVAT), (0, 0))
+        self.assertEqual(geo.tile_of_canvas(255.9, 256.0, TEYVAT), (0, 1))
+        self.assertEqual(geo.tile_of_canvas(15185, 13312, TEYVAT), (59, 52))
 
     def test_canvas_origin_matches_tiles_offset(self):
         # 瓦片网格原点 (0,0) 应落在画布 tilesOffset 处
