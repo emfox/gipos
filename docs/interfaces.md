@@ -1,6 +1,6 @@
 # 接口契约
 
-> 版本 v0.4 草案 · 2026-12-12
+> 版本 v0.5 草案 · 2026-12-12
 
 五份端口契约 + 一份线上格式，全部可独立替换实现。**伪代码里的类型只是说明，不是要求用 Python。**
 凡是「必须 / 应当 / 可」都有明确含义：必须 = 不合规就拒收；应当 = 允许偏离但要记日志；可 = 可选。
@@ -150,12 +150,14 @@ class Subscription(Protocol):
  "known_frames": 1, "subscribers": 2,
  "map": {"ready": true, "cached": 183, "total": 195, "zoom": -4, "epoch": "2026-11"},
  "region": {"current": "teyvat", "candidates": ["teyvat", "chasm_underground"], "switches": 3},
+ "gates": {"G1": "pending", "G3": "closed", "G7": "closed"},
  "clock_skew_s": 0.0}
 ```
 
 - `known_frames` = 注册过的 frame 数（不是帧计数）
 - `map.ready` = 粗层画布是否齐；`cached/total` 是当前 region 粗层瓦片计数
 - `clock_skew_s` = 最近一次外部 POST 的 `ts` 与本机墙钟之差（> 5 s 时 age 置 `skew`）
+- `gates` 是实测门状态（`pending`/`closed`/`waived`），见 gates.md；只用于诊断，不影响协议
 
 #### 2.2.3 `/geo`
 

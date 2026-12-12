@@ -1,6 +1,6 @@
 # 测试与验收
 
-> 版本 v0.4 草案 · 2026-12-12 · 对应 FR-5 / FR-11 / FR-21 / FR-22 / FR-23 / NFR-9
+> 版本 v0.5 草案 · 2026-12-12 · 对应 FR-5 / FR-11 / FR-21 / FR-22 / FR-23 / NFR-9
 
 ## 1. 原则
 
@@ -188,6 +188,12 @@ ruff check / mypy --strict src            # 风格与类型
 | R8 | `core/errors.py`、`core/events.py` 的 import 图必须为空（除标准库） |
 | D7 | 断言没有 `importlib` 动态加载配置里的模块 |
 | D9 | 运行时断言线程数 ≤ 21 且线程名都在 5 类里 |
+
+实测门相关：
+
+- 门未关闭时，依赖该门数值的用例标 `@pytest.mark.gate("G1")` + `xfail(strict=False)`，
+  CI 报告单独列一节「未关闭门的用例」，**不得**改阈值让它变绿
+- 门关闭后（gates.md 记录 + 规范回填）同一批用例自动转 `xpass`，此时应去掉 `xfail` 标记
 
 合并门槛：
 
