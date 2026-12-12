@@ -78,6 +78,9 @@ make test        # 107 个用例；X11 用例自动起 Xvfb
 - 定位算法未接入：`--source genshin-x11` 会明确报错；`/stream` 返回 501
 - `calibrate` 目前只做几何自检（ROI/掩膜/非纯色）；方向检测与锚点残差落 M2（gate G2/G1）
 - 只支持 `genshin-map` 一个 frame；region 表由真实站点生成（11 个图层）
+- `offline-pack` 底图未实现（扩展点保留）
+- `/stream`（SSE）已实现：`retry: 3000`、总线级 `id`、15 s 心跳；慢客户端丢旧事件不阻塞发布
+- 瓦片缓存治理已做：上限 + 按 mtime 淘汰（`map.cache_evicted`）、只读模式、坏缓存重下
 - 定位已接入：`run --source genshin-x11` 会先拼 z=−5 粗层画布（约 195 块瓦片，其中约 1/4 有内容），
   再按需取精层窗口；`probe --locate` 可看每帧 conf/耗时
 - 真实瓦片验证（`GIPOS_NETWORK=1`）：3 个采样点 → 1 命中（误差 1.1 m）、2 判 ambiguous、**0 次错位**

@@ -39,7 +39,10 @@ def collect_status(cfg: Config, region_table: str | None = None) -> dict[str, An
             )
     out["profiles"] = profiles
 
-    table_path = region_table or cfg.map.region_table or ""
+    if region_table is None:
+        candidate = Path(os.path.expanduser(cfg.map.geo_dir)) / "regions.json"
+        region_table = cfg.map.region_table or (str(candidate) if candidate.exists() else "")
+    table_path = region_table or ""
     if table_path:
         try:
             data, regions = load_regions_json(table_path)

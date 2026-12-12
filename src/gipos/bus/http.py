@@ -29,6 +29,7 @@ class _Handler(BaseHTTPRequestHandler):
     geo_provider: Callable[[str, str], dict[str, Any] | None] | None
     regions_provider: Callable[[], list[dict[str, Any]]] | None
     started_at: float
+    sse_ping_s: int
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002
         return  # 访问日志走事件日志，不刷 stderr
@@ -111,9 +112,63 @@ class _Handler(BaseHTTPRequestHandler):
             self._send(HTTPStatus.OK, geo)
             return
         if path == "/stream":
-            self._error(HTTPStatus.NOT_IMPLEMENTED, "SSE is planned for M2")
+            self._stream()
             return
         self._error(HTTPStatus.NOT_FOUND, f"no such path: {path}")
+
+    def _chunk(self, text: str) -> None:
+        payload = text.encode("utf-8")
+        self.wfile.write(b"%X\r\n" % len(payload) + payload + b"\r\n")
+        self.wfile.flush()
+
+    def _stream(self) -> None:
+        """SSE：单值语义 + 总线级 event_seq + 心跳；慢客户端丢弃旧事件而不是阻塞发布方。"""
+        import queue
+
+        self.send_response(HTTPStatus.OK)
+        self.send_header("Content-Type", "text/event-stream; charset=utf-8")
+        self.send_header("Cache-Control", "no-store")
+        self.send_header("Connection", "keep-alive")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Transfer-Encoding", "chunked")
+        self.end_headers()
+
+        box: "queue.Queue[tuple[int, dict]]" = queue.Queue(maxsize=8)
+        dropped = 0
+
+        def on_position(pos, seq) -> None:
+            nonlocal dropped
+            try:
+                box.put_nowait((seq, pos.to_dict()))
+            except queue.Full:
+                try:
+                    box.get_nowait()
+                    dropped += 1
+                    box.put_nowait((seq, pos.to_dict()))
+                except queue.Empty:
+                    pass
+
+        sub = self.bus.subscribe(on_position, with_seq=True)
+        try:
+            self._chunk("retry: 3000\n\n")
+            while not self.bus.closed:
+                try:
+                    seq, payload = box.get(timeout=self.sse_ping_s)
+                except queue.Empty:
+                    self._chunk(": ping\n\n")
+                    continue
+                self._chunk(
+                    f"event: position\nid: {seq}\ndata: {json.dumps(payload, ensure_ascii=False)}\n\n"
+                )
+        except (BrokenPipeError, ConnectionResetError, OSError):
+            pass
+        finally:
+            sub.close()
+            try:
+                self.wfile.write(b"0\r\n\r\n")
+                self.wfile.flush()
+            except OSError:
+                pass
 
     def do_POST(self) -> None:  # noqa: N802
         if self.bus.closed:
@@ -175,6 +230,7 @@ class HttpBus:
         bus: InprocBus,
         bind: str = "127.0.0.1:8765",
         max_body_bytes: int = 4096,
+        sse_ping_s: int = 15,
         max_subscribers: int = 16,
         status_provider: Callable[[], dict[str, Any]] | None = None,
         geo_provider: Callable[[str, str], dict[str, Any] | None] | None = None,
@@ -184,12 +240,14 @@ class HttpBus:
         host, _, port = bind.partition(":")
         self._bind = (host or "127.0.0.1", int(port))
         self._max_body = max_body_bytes
+        self._sse_ping_s = max(1, int(sse_ping_s))
         handler = type(
             "GiposHandler",
             (_Handler,),
             {
                 "bus": bus,
                 "max_body": max_body_bytes,
+                "sse_ping_s": self._sse_ping_s,
                 "status_provider": staticmethod(status_provider) if status_provider else None,
                 "geo_provider": staticmethod(geo_provider) if geo_provider else None,
                 "regions_provider": staticmethod(regions_provider) if regions_provider else None,

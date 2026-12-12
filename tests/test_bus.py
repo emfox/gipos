@@ -87,10 +87,13 @@ class HttpBusTest(unittest.TestCase):
         _, body = self.get("/regions")
         self.assertEqual(body["regions"][0]["id"], "teyvat")
 
-    def test_stream_not_implemented(self):
-        with self.assertRaises(urllib.error.HTTPError) as ctx:
-            self.get("/stream")
-        self.assertEqual(ctx.exception.code, 501)
+    def test_stream_is_sse(self):
+        resp = urllib.request.urlopen(self.base + "/stream", timeout=2.0)
+        try:
+            self.assertEqual(resp.status, 200)
+            self.assertIn("text/event-stream", resp.headers.get("Content-Type", ""))
+        finally:
+            resp.close()
 
     def test_unknown_path(self):
         with self.assertRaises(urllib.error.HTTPError) as ctx:
@@ -140,10 +143,14 @@ class HttpBusTest(unittest.TestCase):
         status, _ = self.post("/position", wide)
         self.assertEqual(status, 413)
 
-    def test_sse_is_501(self):
-        with self.assertRaises(urllib.error.HTTPError) as ctx:
-            self.get("/stream")
-        self.assertEqual(ctx.exception.code, 501)
+    def test_options_is_cors_preflight(self):
+        req = urllib.request.Request(
+            self.base + "/position", method="OPTIONS",
+            headers={"Origin": "https://example.invalid", "Access-Control-Request-Method": "POST"},
+        )
+        with urllib.request.urlopen(req, timeout=2.0) as resp:
+            self.assertEqual(resp.status, 204)
+            self.assertEqual(resp.headers.get("Access-Control-Allow-Origin"), "*")
 
 
 class SubscriberTest(unittest.TestCase):

@@ -120,6 +120,8 @@ class TileProvider:
         workers: int = 2,
         sniff: bool = True,
         max_memory_tiles: int = 64,
+        cache_limit_mb: float = 1024.0,
+        cache_readonly: bool = False,
         log: EventLog | None = None,
         opener: Any | None = None,
     ) -> None:
@@ -134,6 +136,10 @@ class TileProvider:
         self.sniff = sniff
         self.log = log
         self.stats = TileStats()
+        self.cache_limit_mb = float(cache_limit_mb)
+        self.cache_readonly = bool(cache_readonly)
+        self.evicted = 0
+        self._stores_since_check = 0
         self._opener = opener or urllib.request.urlopen
         self._pool = ThreadPoolExecutor(max_workers=max(1, workers), thread_name_prefix="tile")
         self._lock = threading.Lock()
@@ -284,10 +290,16 @@ class TileProvider:
         image = decode_image(data)
         image = self._validate(image)
         path = self.cache_path(region_id, z, x, y)
+        if self.cache_readonly:
+            # 只读模式：只进内存缓存，不写盘（FR-19）
+            self._remember((region_id, z, x, y), image)
+            return image
         try:
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
+            self._maybe_enforce_limit()
         except OSError as exc:
+            self.cache_readonly = True
             self._warn("map.cache_readonly", dir=str(path.parent), error=str(exc))
         self._remember((region_id, z, x, y), image)
         return image
@@ -309,6 +321,50 @@ class TileProvider:
             while len(self._memory_order) > self._max_memory:
                 old = self._memory_order.pop(0)
                 self._memory.pop(old, None)
+
+    # ---------- 缓存治理（FR-19） ----------
+
+    def cache_stats(self) -> dict[str, float]:
+        files = 0
+        total = 0
+        if self.cache_dir.exists():
+            for path in self.cache_dir.rglob("*"):
+                if path.is_file():
+                    files += 1
+                    total += path.stat().st_size
+        return {"files": float(files), "bytes": float(total), "mb": total / (1024 * 1024)}
+
+    def _maybe_enforce_limit(self) -> None:
+        self._stores_since_check += 1
+        if self._stores_since_check < 24:
+            return
+        self._stores_since_check = 0
+        self._enforce_limit()
+
+    def _enforce_limit(self) -> int:
+        """超过 cache_limit_mb 就按 mtime 从旧到新删（瓦片缓存可整目录重建）。"""
+        if not self.cache_dir.exists():
+            return 0
+        entries = [(p, p.stat().st_mtime, p.stat().st_size) for p in self.cache_dir.rglob("*") if p.is_file()]
+        total = sum(size for _p, _m, size in entries)
+        limit = self.cache_limit_mb * 1024 * 1024
+        if total <= limit:
+            return 0
+        entries.sort(key=lambda item: item[1])  # 最旧先删
+        removed = 0
+        for path, _mtime, size in entries:
+            if total <= limit:
+                break
+            try:
+                path.unlink()
+                total -= size
+                removed += 1
+            except OSError:
+                continue
+        if removed:
+            self.evicted += removed
+            self._warn("map.cache_evicted", count=removed, limit_mb=self.cache_limit_mb)
+        return removed
 
     # ---------- 生命周期 ----------
 

@@ -218,23 +218,11 @@ def _run(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
     print(f"gipos: bus listening on http://{bind}  (source={args.source})", file=sys.stderr, flush=True)
     log.emit("source.state", **{"from": "init", "to": "starting"})
 
-    if args.source == "replay":
-        if not args.replay_dir:
-            raise UsageError("--source replay needs --replay-dir")
-        source: Any = ReplaySource(args.replay_dir, fps=cfg.dir.fps)
-    elif args.source == "genshin-x11":
-        source = _build_genshin_source(cfg, log)
-    elif args.source == "manual":
-        source = ManualSource(
-            x=cfg.manual.x,
-            y=cfg.manual.y,
-            frame=cfg.manual.frame,
-            region=cfg.manual.region,
-            fps=cfg.manual.fps,
-        )
-    else:
+    try:
+        source: Any = _make_source(args, cfg, log)
+    except GiposError:
         http.stop()
-        raise UsageError(f"unknown source: {args.source}")
+        raise
 
     def publish(pos: Any) -> None:
         result = bus.publish(pos)
@@ -281,6 +269,7 @@ def _build_genshin_source(cfg: Config, log: EventLog):
     from .capture.x11 import X11Provider
     from .core.errors import ConfigError
     from .maps.regions import load_regions_json
+    from .maps.tiles import TileProvider
     from .profile.mask import geometric_mask, load_mask
     from .sources.genshin import GenshinSource
 
@@ -291,7 +280,7 @@ def _build_genshin_source(cfg: Config, log: EventLog):
         raise ConfigError(
             f"region table not found: {table_path} — run `gipos calibrate --geo` first"
         )
-    _, regions = load_regions_json(table_path)
+    table, regions = load_regions_json(table_path)
     wanted = cfg.source.region_lock or profile.region_default
     by_id = {r.id: r for r in regions}
     region = by_id.get(wanted)
@@ -314,6 +303,17 @@ def _build_genshin_source(cfg: Config, log: EventLog):
         fps=cfg.x11.fps,
     )
     provider.log = log
+    tiles = TileProvider(
+        regions={r.id: r for r in regions},
+        tile_url_template=cfg.map.tile_url_template,
+        level_offset=cfg.map.level_offset,
+        cache_dir=cfg.map.cache_dir,
+        epoch=str(table.get("epoch") or "unknown"),
+        sniff=cfg.map.sniff_tile_format,
+        cache_limit_mb=cfg.map.cache_limit_mb,
+        cache_readonly=cfg.map.cache_readonly,
+        log=log,
+    )
     return GenshinSource(
         profile=profile,
         region=region,
@@ -323,6 +323,7 @@ def _build_genshin_source(cfg: Config, log: EventLog):
         mask=mask,
         backend=cfg.locate.match_backend,
         frame=cfg.source.frame,
+        map_provider=tiles,
     )
 
 
@@ -345,3 +346,21 @@ def _serve(args: argparse.Namespace) -> int:
     finally:
         server.server_close()
     return EXIT_OK
+
+
+def _make_source(args: argparse.Namespace, cfg: Config, log: EventLog):
+    if args.source == "replay":
+        if not args.replay_dir:
+            raise UsageError("--source replay needs --replay-dir")
+        return ReplaySource(args.replay_dir, fps=cfg.dir.fps)
+    if args.source == "genshin-x11":
+        return _build_genshin_source(cfg, log)
+    if args.source == "manual":
+        return ManualSource(
+            x=cfg.manual.x,
+            y=cfg.manual.y,
+            frame=cfg.manual.frame,
+            region=cfg.manual.region,
+            fps=cfg.manual.fps,
+        )
+    raise UsageError(f"unknown source: {args.source}")

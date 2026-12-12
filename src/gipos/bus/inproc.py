@@ -56,10 +56,18 @@ class Subscription:
 
     _STOP = object()
 
-    def __init__(self, bus: "InprocBus", callback: Callable[[Position], None]) -> None:
+    def __init__(
+        self,
+        bus: "InprocBus",
+        callback: Callable[..., None],
+        with_seq: bool = False,
+    ) -> None:
         self._bus = bus
         self._callback = callback
-        self._box: deque[Position | object] = deque(maxlen=2)
+        self._with_seq = with_seq
+        # 盒子存 (event_seq, Position)：SSE 的 id 必须取"发布时"的序号，
+        # 不能在回调里再读 latest（异步投递会让两条事件拿到同一个 id）
+        self._box: deque[tuple[int, Position] | object] = deque(maxlen=2)
         self._cond = threading.Condition()
         self._closed = False
         self.id = f"sub-{id(self):x}"
@@ -67,7 +75,8 @@ class Subscription:
         self._thread = threading.Thread(target=self._run, name=f"bus-{self.id}", daemon=True)
         self._thread.start()
 
-    def offer(self, pos: Position) -> None:
+    def offer(self, pos: Position, seq: int) -> None:
+        item = (seq, pos)
         with self._cond:
             if self._closed:
                 return
@@ -76,11 +85,11 @@ class Subscription:
                 if not pos.stale:
                     self._box.popleft()
                     self.dropped += 1
-                    self._box.append(pos)
+                    self._box.append(item)
                 else:
-                    self._box[-1] = pos
+                    self._box[-1] = item
             else:
-                self._box.append(pos)
+                self._box.append(item)
             self._cond.notify()
 
     def _run(self) -> None:
@@ -91,11 +100,16 @@ class Subscription:
                 if self._closed and not self._box:
                     return
                 item = self._box.popleft()
-            if item is None or isinstance(item, Position):
-                try:
-                    self._callback(item)  # type: ignore[arg-type]
-                except Exception:  # 订阅者异常不能影响总线
-                    pass
+            if item is None:
+                continue
+            seq, pos = item  # type: ignore[misc]
+            try:
+                if self._with_seq:
+                    self._callback(pos, seq)
+                else:
+                    self._callback(pos)
+            except Exception:  # 订阅者异常不能影响总线
+                pass
 
     def close(self) -> None:
         with self._cond:
@@ -116,6 +130,7 @@ class InprocBus:
         self._closed = False
         self.publish_count = 0
         self.reject_count = 0
+        self.event_seq = 0  # 总线级单调序号（SSE 的 id 用它，多源下仍唯一）
 
     # ---- 发布 ----
 
@@ -129,12 +144,19 @@ class InprocBus:
             self._pos = pos
             self._mono_at = time.monotonic()
             self.publish_count += 1
+            self.event_seq += 1
             subs = list(self._subs)
+        seq = self.event_seq
         for sub in subs:
-            sub.offer(pos)
+            sub.offer(pos, seq)
         return PublishResult(True)
 
     # ---- 读取 ----
+
+    @property
+    def last_event_seq(self) -> int:
+        with self._lock:
+            return self.event_seq
 
     def latest(self) -> Snapshot:
         with self._lock:
@@ -151,13 +173,13 @@ class InprocBus:
 
     # ---- 订阅 ----
 
-    def subscribe(self, callback: Callable[[Position], None]) -> Subscription:
+    def subscribe(self, callback: Callable[..., None], with_seq: bool = False) -> Subscription:
         with self._lock:
             if self._closed:
                 raise RuntimeError("bus is closed")
             if len(self._subs) >= self.max_subscribers:
                 raise RuntimeError("too many subscribers")
-            sub = Subscription(self, callback)
+            sub = Subscription(self, callback, with_seq=with_seq)
             self._subs.append(sub)
             return sub
 

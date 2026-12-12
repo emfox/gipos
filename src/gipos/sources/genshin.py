@@ -33,10 +33,12 @@ class GenshinSource:
         mask=None,
         backend: str = "auto",
         frame: str = "genshin-map",
+        map_provider=None,
     ) -> None:
         self.profile = profile
         self.region = region
-        self.provider = provider
+        self.provider = provider                       # 采集（RoiProvider）
+        self.tiles = map_provider or provider          # 瓦片（MapProvider）
         self.cfg = cfg
         self.log = log
         self.frame = frame
@@ -45,7 +47,7 @@ class GenshinSource:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._publish: Callable[[Position], None] | None = None
-        self._locator = Locator(region, provider, profile, cfg, log=log, mask=mask, backend=backend)
+        self._locator = Locator(region, self.tiles, profile, cfg, log=log, mask=mask, backend=backend)
         self.state = "waiting_window"
         self.last_result: LocateResult | None = None
         self.last_publish: tuple[float, float, float, bool] | None = None  # x, y, ts_mono, stale
@@ -68,6 +70,11 @@ class GenshinSource:
             self.provider.close()
         except Exception:
             pass
+        if self.tiles is not self.provider:
+            try:
+                self.tiles.close()
+            except Exception:
+                pass
 
     # ---- 主循环 ----
 

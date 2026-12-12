@@ -191,6 +191,60 @@ class TileProviderTest(unittest.TestCase):
             provider.tile_nowait("nope", -1, 0, 0)
         provider.close()
 
+    def test_cache_limit_evicts_oldest(self):
+        routes = {f"/tiles_twt702/13/{x}_0.png": (png_bytes(256), "image/png") for x in range(1, 6)}
+        with Server(routes) as server:
+            provider = self.make(server.base)
+            provider.cache_limit_mb = 0.0001  # ≈100 B：每块瓦片都会超限
+            for x in range(1, 6):
+                provider.tile_blocking("teyvat", 0, x, 0)
+                provider._enforce_limit()
+            stats = provider.cache_stats()
+            self.assertGreater(provider.evicted, 0)
+            self.assertLessEqual(stats["bytes"], 200, f"cache 未收敛: {stats}")
+            provider.close()
+
+    def test_readonly_does_not_write(self):
+        routes = {"/tiles_twt702/13/0_0.png": (png_bytes(256), "image/png")}
+        with Server(routes) as server:
+            provider = self.make(server.base)
+            provider.cache_readonly = True
+            image = provider.tile_blocking("teyvat", 0, 0, 0)
+            self.assertEqual(image.shape, (256, 256, 3))
+            self.assertFalse(provider.cache_path("teyvat", 0, 0, 0).exists())
+            self.assertEqual(provider.cache_stats()["files"], 0.0)
+            provider.close()
+
+    def test_corrupt_cache_is_refetched(self):
+        routes = {"/tiles_twt702/13/2_2.png": (png_bytes(256), "image/png")}
+        with Server(routes) as server:
+            provider = self.make(server.base)
+            path = provider.cache_path("teyvat", 0, 2, 2)
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(b"not an image at all")
+            # 第一次：解码失败 → 删除 + 后台重下 → 返回 None 或稍后成功
+            provider.tile_nowait("teyvat", 0, 2, 2)
+            deadline = time.time() + 5
+            image = None
+            while time.time() < deadline:
+                image = provider.tile_nowait("teyvat", 0, 2, 2)
+                if image is not None:
+                    break
+                time.sleep(0.02)
+            self.assertIsNotNone(image, "坏缓存没有被重下")
+            self.assertFalse(path.read_bytes().startswith(b"not an image"))
+            provider.close()
+
+    def test_cache_stats(self):
+        routes = {"/tiles_twt702/13/1_1.png": (png_bytes(256), "image/png")}
+        with Server(routes) as server:
+            provider = self.make(server.base)
+            provider.tile_blocking("teyvat", 0, 1, 1)
+            stats = provider.cache_stats()
+            self.assertEqual(stats["files"], 1.0)
+            self.assertGreater(stats["bytes"], 0.0)
+            provider.close()
+
     def test_tile_too_large_is_rejected(self):
         from gipos.core.errors import MapError
 

@@ -100,7 +100,7 @@ class Subscription(Protocol):
 |---|---|---|---|
 | GET | `/position` | 200 | `Snapshot`：Position + `age`/`age_source`；无数据时见 §2.2.1 |
 | POST | `/position` | 202 | 发布；body 为 Position（`age` 若出现则忽略） |
-| GET | `/stream` | 200 | SSE，见 §2.4 |
+| GET | `/stream` | 200 | SSE（已实现），见 §2.4 |
 | GET | `/geo?frame=&region=` | 200 | 坐标参照（适配器用）：`k0_m_per_px`、`center`、`bbox_frame`、`zoom` 计划、`epoch` |
 | GET | `/regions` | 200 | 全部 region：`id`、`bbox_frame`、`overlaps`、`enabled`、`span_candidates` |
 | GET | `/health` | 200 | 见 §2.2.2 |
@@ -119,7 +119,7 @@ class Subscription(Protocol):
 | 409 | POST 的 `source` 不是当前 `active_source`（`bus.source_rejected`） |
 | 413 | body > 4 KiB |
 | 415 | `Content-Type` 不是 `application/json`（允许带 `; charset=utf-8`） |
-| 501 | 已知但未实现的端点（**不得返回假数据**） |
+| 501 | 已知但未实现的端点（**不得返回假数据**；当前没有 501 端点） |
 | 503 | 总线正在关闭 |
 
 约定：
@@ -198,8 +198,10 @@ data: {"schema":"gipos/position/1",...}
 ```
 
 - `id` = 总线级单调 `event_seq`（与 Position.seq 无关，多源下仍唯一）；**不提供**断线重放（重连即拿最新）
-- 每条事件 < 1 KiB；订阅者缓冲超过 **8 KiB** 即断开（约 8 条）
-- `Last-Event-ID` 被忽略，不报错
+- 每订阅者一个 `queue(maxsize=8)`：满了丢最旧的一条并计入 `dropped`，**绝不阻塞发布方**
+- 每条事件 < 1 KiB；`Last-Event-ID` 被忽略，不报错
+- 实现：`bus/http.py::_stream`（`Transfer-Encoding: chunked`，`retry: 3000`，每 `sse_ping_s` 一条 `: ping`）
+- 订阅在写 `retry:` 之前注册，客户端读到 `retry:` 即表示"之后的发布不会丢"
 
 ### 2.5 inproc 绑定
 
@@ -476,7 +478,8 @@ source_lock = "genshin-x11"        # 唯一允许写总线的 source；空字符
 | `capture.portal_denied` | error | — | Wayland 授权被拒 |
 | `capture.bad_frame` | warn | `path` | 回放坏图 |
 | `map.tile_missing` | debug | `z,x,y` | 瓦片未缓存/下载失败 |
-| `map.cache_readonly` | warn | `dir` | 缓存不可写 |
+| `map.cache_readonly` | warn | `dir` | 缓存不可写（自动切只读） |
+| `map.cache_evicted` | info | `count`, `limit_mb` | 缓存超限，按 mtime 删旧瓦片 |
 | `map.warming` | info | `missing`, `total` | 粗层画布缺瓦片，正在预热 |
 | `map.ready` | info | `cached` | 粗层画布已齐，可开始定位 |
 | `map.unavailable` | error | `epoch` | 启动 10 s 后仍无瓦片 |

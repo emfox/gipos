@@ -3,7 +3,7 @@ import json
 import os
 import tempfile
 import unittest
-from contextlib import redirect_stdout
+from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 
 from gipos.adapters.cli import CliAdapter
@@ -87,6 +87,54 @@ class CliTest(unittest.TestCase):
         self.config.write_text("[locate]\nconfidence_mni = 0.1\n", encoding="utf-8")
         code, _ = self.run_cli("status")
         self.assertEqual(code, 2)
+
+
+class GenshinSourceCliTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.config = self.root / "config.toml"
+        self.config.write_text(
+            "\n".join([
+                "[profile]",
+                f'dir = "{self.root / "profiles"}"',
+                f'active = "missing"',
+                "[map.yuanshen-tiles]",
+                f'geo_dir = "{self.root / "geo"}"',
+                f'cache_dir = "{self.root / "tiles"}"',
+                "[bus.http]",
+                "bind = \"127.0.0.1:18799\"",
+                "[capture.x11]",
+                'window_hint_regex = "(?i)xclock"',
+            ]),
+            encoding="utf-8",
+        )
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def run_cli(self, *argv):
+        buf = io.StringIO()
+        with redirect_stdout(buf), redirect_stderr(io.StringIO()):
+            code = main(["--config", str(self.config), *argv])
+        return code
+
+    def test_missing_regions_table_is_a_config_error(self):
+        # 没有 profile → E_PROFILE(3)；先建一个最小 profile 再验 regions 缺失 → E_CONFIG(2)
+        self.assertEqual(self.run_cli("run", "--source", "genshin-x11"), 3)
+        import json
+
+        profile_dir = self.root / "profiles"
+        profile_dir.mkdir(parents=True, exist_ok=True)
+        from gipos.profile.store import Profile, Roi, save_profile
+
+        save_profile(
+            Profile(id="missing", roi=Roi(0, 0, 218, 218), client_size=(218, 218),
+                    rotation_mode="fixed", diameter_px=218),
+            profile_dir,
+        )
+        code = self.run_cli("run", "--source", "genshin-x11")
+        self.assertEqual(code, 2, "regions.json 缺失应为 E_CONFIG")
 
 
 class AdapterTest(unittest.TestCase):
