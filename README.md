@@ -9,47 +9,96 @@
 
 本项目**只负责定位和发布**，不做地图客户端、不做自动打点、不读写游戏内存。
 
+## 使用前提
+
+- 在游戏里把 **设置 → 其他 → 小地图锁定** 设为「**固定方向**」；未锁定时本工具会停发并提示（不猜）。
+- 分辨率/窗口模式变化后需要重新标定一次（`gipos calibrate`）。
+
 ## 设计原则
 
 1. **端口与适配器**：位置源、底图、采集、发布、显示五者互相只认接口，不认实现。
-2. **坐标中立**：总线上只有带 `frame` 标识的平面坐标；换算成 Leaflet latlng、屏幕像素、UE 世界坐标都由适配器自己做。
+2. **坐标中立**：总线上只有带 `frame` + `region` 标识的平面坐标；换算成 Leaflet latlng、屏幕像素、UE 世界坐标都由适配器自己做。
 3. **一切可回放**：每个端口都有回放/假实现，不启动游戏也能开发与回归。
-4. **配置与代码分离**：ROI、掩膜、门限都在配置里，游戏改版时只改配置。
-5. **不碰游戏**：只截屏，不注入、不读内存、不 hook 渲染管线。
+4. **配置与代码分离**：ROI、掩膜、缩放档、门限、region 表都在配置与标定文件里，游戏改版时只改数据。
+5. **不碰游戏**：只截屏，不注入、不读内存、不 hook 渲染管线、不发键鼠事件。
+6. **宁可不更新，也不跳变**：置信度不足就保持上次值并标 `stale`，导航类工具最忌抖动。
 
 ## 状态
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| Spec | 需求、架构、接口契约 | v0.2 草案，待定稿 |
+| Spec | 需求、架构、接口契约、坐标、算法、采集、测试 | **v0.3 草案，待评审** |
+| M0 | 总线 + `leaflet-web` 适配器 | 未开始 |
 | M1 | 采集与 ROI 标定 | 未开始 |
-| M2 | 定位（瓦片 NCC） | 未开始 |
-| M3 | 总线与适配器通用化 | 未开始 |
+| M2 | 定位（瓦片 NCC）+ 区域处理 | 未开始 |
+| M3 | 总线与适配器通用化、长跑 | 未开始 |
+| M4 | 可用性收尾（悬浮层、自动 ROI、打包） | 未规划 |
 
-本仓库当前**只放规范**，不含实现。
+本仓库当前**只放规范**，不含实现。规范里凡是未用真实数据确认的假设，都登记在
+[open-questions.md](docs/open-questions.md)，实现阶段不得当既定事实写死。
 
 ## 文档
 
+先读顺序建议：README → requirements → architecture → interfaces → geo → localization → capture → testing。
+
 | 文件 | 内容 |
 |---|---|
-| [docs/requirements.md](docs/requirements.md) | 目标、非目标、功能/非功能需求、里程碑、风险 |
-| [docs/architecture.md](docs/architecture.md) | 分层、模块、解耦规则、扩展点、决策记录 |
-| [docs/interfaces.md](docs/interfaces.md) | 五份端口契约与线上格式（冻结目标） |
+| [docs/requirements.md](docs/requirements.md) | 目标、非目标、场景、环境矩阵、功能/非功能需求、里程碑、风险、待验证假设 |
+| [docs/architecture.md](docs/architecture.md) | 分层、进程与线程模型、解耦规则（R1–R8）、状态机、关闭序列、时间语义、决策（D1–D17）、失败模式 |
+| [docs/interfaces.md](docs/interfaces.md) | Position 线上格式、Bus/HTTP 契约、五个端口契约、配置参考、日志事件、版本策略 |
+| [docs/geo.md](docs/geo.md) | `genshin-map` 坐标系定义、像素↔米仿射、锚点与校验、误差预算、Leaflet 桥接 |
+| [docs/localization.md](docs/localization.md) | 方向锁定检测、双尺度档、三级 FFT-NCC 搜索、置信度与接受规则、region 判别、节流、性能预算、参数表 |
+| [docs/capture.md](docs/capture.md) | 窗口发现、x11/wayland/dir/synthetic 采集、标定流程、profile 格式、掩膜规范 |
+| [docs/testing.md](docs/testing.md) | 测试分层、夹具（synthetic/replay/瓦片快照）、验收矩阵、指标定义、CI 门禁、手工清单 |
+| [docs/open-questions.md](docs/open-questions.md) | 15 个未决问题：默认假设、为什么重要、怎么验证、影响哪些文档 |
+
+## 关键契约（TL;DR）
+
+一条 Position：
+
+```json
+{"schema":"gipos/position/1","frame":"genshin-map","region":"teyvat",
+ "x":-1234.5,"y":678.0,"confidence":0.86,"ts":1794320971.5,
+ "stale":false,"source":"genshin-x11","origin":"7f3c1a9e","seq":42}
+```
+
+`/position` 返回最新值，含 `age`；`/geo` 给出该 region 的坐标参照（`k₀`、`center`、bbox、zoom 计划、epoch）；
+`/health` 给状态与底图就绪情况。
+
+一个够用的适配器只需：每 500 ms `GET /position`，用 `/geo` 的 `k₀` 把 `(x,y)` 换成自己的坐标并居中，
+`stale=true` 时不居中。其余（SSE、CORS、批量）都是可选优化。
 
 ## 规划中的目录
 
 ```
 docs/            规范（当前只有这些）
 src/gipos/
-  core/          Position 事件、Bus 协议、配置加载
-  capture/       x11 / wayland-portal / dir(回放)
+  core/          Position 事件、frame/region 注册、配置、错误码、日志
+  capture/       x11 / wayland-portal / dir(回放) / synthetic
   sources/       genshin-x11 / manual / replay
   maps/          yuanshen-tiles / offline-pack
-  adapters/      leaflet-web / cli / overlay
+  adapters/      leaflet-web / cli（overlay 见 M4）
   bus/           inproc / http
+  profile/       标定产物读写与适用性校验
+  diag/          calibrate / probe / status
 tests/           回放驱动的回归
+fixtures/        synthetic 用例、replay 目录、瓦片快照
 ```
+
+## 风险与合规
+
+- 只读屏幕像素，**不**注入进程、不读内存、不模拟输入；但第三方工具本身仍可能引起争议，
+  使用前请自行判断，风险自负。
+- 瓦片来自公开的网页地图，只在使用者本机缓存，不随本仓库分发。
+- 具体情况与待核实项见 [open-questions.md](docs/open-questions.md) 的 q-10 / q-12。
 
 ## 许可
 
-待定。
+待定（代码拟 MIT；瓦片与地图数据版权归原站点，不在本仓库范围内）。见 q-12。
+
+## 变更记录
+
+| 版本 | 变更 |
+|---|---|
+| v0.3 | 补 geo/localization/capture/testing/open-questions 五份文档；`region` 与 `frame` 分离；`origin` 字段与单源仲裁；`/geo` 端点；profile 完整性校验；按调研结论改写两处核心假设（方向锁定、双尺度档）；数值链统一到 `k₀ = 0.7489 m/px` |
+| v0.2 | 需求/架构/接口三份骨架 |

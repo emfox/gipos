@@ -1,0 +1,297 @@
+# 定位算法
+
+> 版本 v0.3 草案 · 2026-12-12 · 对应 FR-5 / FR-9 / FR-10 / FR-21 / FR-22
+> 参数默认值可在配置覆盖；几何常数与层级定义见 `geo.md`
+
+## 0. 与 v0.2 的差异（重要）
+
+v0.2 假设「小地图固定北向上、缩放固定」。调研后这两个假设**都不成立**：
+
+| 事实 | 证据 | 影响 |
+|---|---|---|
+| 小地图方向可在 `设置→其他→小地图锁定` 里选「跟随视角 / 固定方向」，默认推断为**跟随** | 官方设置项 + cvAutoTrack/BetterGI 都把"设为固定方向"写进前置条件 | 必须**要求用户锁定**并在运行时检测（FR-21）；不锁定就停发 |
+| 缩放不可由玩家手调，但**游戏会按场景自动切换**：野外视野直径 ≈ 360 m，城区 ≈ 120 m（3×） | 两个独立项目的实测常数 | 必须**双尺度搜索**（FR-22），单尺度会直接失效 |
+
+因此本版本的核心改动是：**方向锁定检测**（q-1）+ **双尺度（regime）搜索**（q-2/q-3）。
+
+## 1. 输入输出
+
+| 项 | 说明 |
+|---|---|
+| 输入 | `Frame`（ROI RGB）+ `profile`（ROI/掩膜/适用性）+ `[locate]` 配置（span 表、门限）+ `MapProvider`（瓦片、换算）+ `regions.json` |
+| 输出 | 零或一个 `Position`：`x, y, confidence, region, stale, seq` |
+| 不输出 | 旋转角、速度、朝向（当前版本不做） |
+| 内部状态 | `mode`（cold/tracking/relocating）、`regime`（open/city）、`region`、`last_pos` |
+
+## 2. 前提与失效检测
+
+| # | 假设 | 不成立时 |
+|---|---|---|
+| A1 | 用户已把「小地图锁定」设为**固定方向** | **检测**：见 §3；不通过 → 停发 + 明确提示（不是混过去） |
+| A2 | 小地图视野直径只有 360 m / 120 m 两档（地下另议） | 双档都匹配不上 → 尝试 `span_table` 的其它候选，仍失败则 `degraded` |
+| A3 | 小地图是局部正射（无透视、无倾斜） | 成立（2D 平铺） |
+| A4 | 底图与游戏画面同源、同版本 | `epoch` 变化 → 置信度整体退化，报 `map.epoch_changed` |
+
+失效信号（都要能被观测到，不能静默）：
+
+| 信号 | 判据 | 事件 |
+|---|---|---|
+| 方向未锁定 | 见 §3.2 | `locate.rotation_detected` |
+| 缩放档不匹配 | 双档置信度都 < 0.45 且持续 10 s | `locate.regime_unknown` |
+| 底图整体退化 | 置信度 p95 < 0.6 持续 10 min | `locate.assumption_broken` |
+
+## 3. 方向锁定（FR-21）
+
+### 3.1 要求
+
+文档与 CLI 首启提示必须写：**设置 → 其他 → 小地图锁定 → 固定方向**。
+不满足时：不发布任何新位置。已有历史值 → 保持最后值并标 `stale=true`；无历史值 → 什么都不发（总线 `empty=true`）。
+面板/CLI 必须明说怎么改，`source.state` 停在 `blocked_rotation`。
+
+为什么不做「跟随视角也能用」：跟随模式下小地图随视角旋转，纯平移搜索必然失败；
+要支持就得加角度维（`±180°/2°` = 180 个角度 × 每帧成本），相当于把 M2 的工作量翻倍，
+而用户改一个设置就能避免——**先要求设置，把角度搜索留到 M4**（q-1）。
+
+### 3.2 检测方法
+
+启动后与运行中每 30 s 做一次（成本可控）：
+
+1. 取两帧间隔 ≈ 1 s 的 ROI（要求期间画面**没有大幅平移**：用上一帧的局部匹配位移估计，> 30 m 则重取）
+2. 对第 2 帧，分别用 0°、±5°、±10°…±60°（步长 5°，共 25 个角度）旋转后与当前最佳匹配位置做 NCC
+3. 判定：
+   - `score(0°) ≥ 0.6` 且 `score(0°) ≥ score(θ) + 0.05`（∀θ≠0）→ **方向已锁定** ✅
+   - 存在 `|θ| ≥ 5°` 使 `score(θ) ≥ score(0°) + 0.05` → **跟随视角** ❌
+   - 两者都不满足（都很低）→ 判不了，记为 `unknown`，维持上次结论；`unknown` 连续 3 次当作未锁定
+
+检测成本 ≈ 25 次小区域 NCC ≈ 60 ms，30 s 一次可忽略。
+**首帧不确定时按「未锁定」处理**（宁可不发，也不发错的）。
+
+逃生阀：`locate.rotation_check = "auto" | "assume_fixed"`。设为 `assume_fixed` 时跳过检测、
+按已锁定处理，但启动与每 10 min 打一条 `locate.rotation_assumed`（warn）——
+给"检测在这个场景下判不出来"的用户一个明确、有声明的出口，而不是逼他们改代码或永远不发布。
+
+## 4. 双尺度（zoom regime）
+
+### 4.1 模板尺寸公式
+
+```
+tpl_px(z, span_m) = span_m · 2^z / k₀        # k₀ = 0.7489 m/px（z=0）
+```
+
+| regime | span（直径） | z=-4（粗） | z=-2（中） | z=-1（精） |
+|---|---|---|---|---|
+| `open` 野外 | 360 m | 30 px | 120 px | 240 px |
+| `city` 城区 | 120 m | 10 px | 40 px | 80 px |
+
+`city` 在粗层的 10 px 模板偏小（可用星等只有约 6.5 px），但城区纹理强，通常够用；
+不够时靠「中/精层多候选验证」兜住，而不是提高粗层分辨率（那是 4× 成本）。
+
+### 4.2 regime 判定
+
+- 已知 regime（上一帧命中过）→ 粗层只跑该 regime 的一个模板（1 次相关）
+- 未知/切换可疑 → 粗层跑两个模板（2 次相关），取峰值高者
+- 切换迟滞：`score(new) ≥ score(cur) + 0.05` 且**连续 2 帧**成立才切换，记 `locate.regime_switch`
+- 切换后`region` 不变，仅缩放档变化，不发 `stale` 抖动（位置本身是连续的）
+
+## 5. 三级搜索
+
+### 5.0 冷启动与底图就绪
+
+瓦片是异步下载的（MapProvider 非阻塞），所以第一次运行时粗层画布可能**完全不齐**：
+
+| 场景 | 行为 |
+|---|---|
+| 粗层缺瓦片 | `Hold(reason="map_warming")`，零发布；同时 prefetch 缺口；`map.warming` 每 5 s 一条（带 `missing/total`） |
+| 粗层齐 | 记一次 `map.ready`，`/health.map.ready = true`，开始正常定位 |
+| 10 s 后仍 0 块 | `map.unavailable`（error），状态 `map_unavailable`，`/position` 返回 `empty=true`；**不是** `stale`（没有旧值可标） |
+
+规模（提瓦特，`z=-4` 画布 1898×1664，由 level 10 的 15×13 = **195 块**瓦片 2× 降采样合成，
+磁盘约 10 MB）：**首次运行要下 195 块**，这是"无缓存冷启动"的真实代价。
+因此 NFR-5 分两档：有缓存首帧 < 5 s；无缓存 ≤ 60 s 且每 5 s 打进度。
+
+局部优先：只要**候选附近**的粗层子画布齐（如上一位置周围 3×3 块），就先在子画布上匹配，
+其余瓦片后台继续补——避免"为了第一帧等整幅图"。
+
+所有层级都用 **FFT 归一化互相关**（Lewis 的 masked FCNCC）：
+相关项用 `rfft2`，局部平方和用积分图，掩膜通过"掩膜后的模板归一化"实现。
+复杂度 `O(A log A)`，与模板大小基本无关——这是能在 3 个层级都便宜的关键。
+
+| 层 | z | 画布/窗口 | 何时跑 | 预算 |
+|---|---|---|---|---|
+| 粗 | −4 | 全域 1898×1664 = 195 块瓦片（level 10，2× 降采样） | cold / relocating / 每 2 s 一次漂移校验 | 100 ms（单档）/ 220 ms（双档） |
+| 中 | −2 | 候选附近 ±(24 px + 模板) 窗口 | 粗层给出候选后 | 25 ms |
+| 精 | −1 | 候选附近 ±16 px 窗口 | 中层结果后 | 25 ms |
+
+为什么有中层的：粗层在 z=−4 的量化是 12 m/px，候选误差可达 ±3 px ≈ ±36 m；
+精层窗口只需覆盖「上一步误差 + 半秒位移（45 m/s × 0.5 s = 22.5 m）」，直接跨度太大，
+加一层 z=−2 把误差收到 ±8 m 更稳（这也是既有项目用「粗 52 px / 精 260 px」两段式的原因）。
+
+### 5.1 跟踪模式（TRACKING）
+
+已知上一位置时**不跑粗层**，直接在 z=−1 上开 ±16 px 窗口（≈ ±24 m）做一次 FFT NCC：
+
+- 命中（`ncc ≥ 0.55` 且 margin 达标）→ 发位置
+- 连续 3 次不命中 → 转 RELOCATING，同时保持 `stale=true`
+
+每 2 s 顺带跑一次粗层做漂移校验：若粗层最佳位置与当前跟踪位置差 > 50 m 且粗层分数更高，
+转 RELOCATING（防止"卡在错误位置还自我确认"）。
+
+### 5.2 全局模式（COLD / RELOCATING）
+
+粗层全域 → top-K（K=5，非极大抑制间距 = 模板边长）→ 每个候选走中→精两级 → 取最高。
+粗层分数 < 0.5 的候选直接剪枝（省 60% 时间）。
+
+### 5.3 峰值抑制
+
+直接取 `argmax` 在平坦地形会到处是峰。做法（GIA 用过的经验）：
+
+```
+S2 = gaussian_blur(score, sigma = tpl_px / 8)
+candidates = local_maxima(score - S2), 按 score 排序
+margin = score[0] - score[1]     # 取 S2 抑制后的前两名
+```
+
+`margin` 是接受判据的一部分（§6），不是置信度的一部分。
+
+## 6. 置信度与接受规则
+
+`confidence` 字段**就是峰值 NCC**（掩膜版、零均值归一化），范围 [0,1]，不做混合。
+
+| 门 | 默认 | 作用 |
+|---|---|---|
+| `confidence_min` | 0.55 | 低于即视为未命中 |
+| `margin_min` | 0.08 | 抑制多峰误匹配 |
+| `agree_m` | 5.0 | 二次确认的一致性半径 |
+| `v_max_mps` | 45.0 | 隐含最大移动速度 |
+| `jump_max_m` | 45.0 | 距离门上限：`dt = clamp(now − last_accept_ts, 0.5, 1.0)`，门 = `min(v_max·dt, jump_max_m)` |
+| `jump_confirm_frames` | 2 | 跳变需要的连续确认帧数 |
+
+判定顺序：
+
+```
+if not rotation_locked:                  → Hold(stale, "rotation")
+hit = ncc >= 0.55 and margin >= 0.08
+if not hit:                              → Hold(stale)
+elif |pos − last| <= min(v_max·dt, jump_max_m):  → Accept
+else:  # 传送 / 切层 / 误匹配
+    if 连续 2 帧落在 agree_m 内且 ncc ≥ 0.7 → Accept(jump，记 locate.jump_accepted)
+    else                                    → Hold(stale)，记 locate.suspect_jump
+```
+
+迟滞：`last_pos` 与 `last_accept_ts` 只在 Accept 时更新；Hold 只推 `stale` 与 `age`。
+
+**为什么 `dt` 要夹住**：若 `dt` 取"距上次 Accept"，Hold 60 s 后 `45 m/s × 60 s = 2700 m`
+的误匹配会被当成正常移动接受。夹到 [0.5, 1.0] s 后，距离门最大 45 m，与传送/切层的豁免路径分开处理。
+
+## 7. region 判定（FR-14）
+
+**关键：region 必须在匹配之前定，不能"匹配完再看落点属于哪个 region"**——否则用旧 region 的瓦片
+在地下区域里完全可能命中一个错点并自我确认，切层永远检测不出来（这是循环论证）。
+
+判定流程：
+
+1. 用 `profile.region_default`（或上次成功 region）作为**首选**候选
+2. 用首选候选跑一次跟踪/精层；同时用其它 `overlaps` 候选各跑一次（成本 +25 ms/候选）
+3. 取分数最高者：
+   - 分差 ≥ `0.06` → 采用该 region；若与上次不同，记 `source.region_switch`，豁免一次距离门（切层本来就会跳），
+     但要求 `confidence ≥ 0.7`
+   - 分差 < `0.06` → **判不了**：沿用上次 region 并置 `stale`，记 `locate.region_ambiguous`（宁可不发）
+4. 单候选（不重叠）时跳过步骤 2，零额外成本
+5. **绝不**用旧 region 的换算把坐标硬套到新 region
+
+`regions.json` 的 `overlaps` 决定哪些组合要并行判别；没有声明重叠的 region 不做多跑。
+
+## 8. 节流发布
+
+| 条件 | 行为 |
+|---|---|
+| 位移 > `publish_delta_m = 2.5` | 立即发布 |
+| 距上次发布 > `publish_interval_s = 1.0` | 发布（表达"还活着"） |
+| `stale` 变化 | 立即发布一次（只各发一次） |
+| 命中但被节流 | 不发布，只更新 `last_accepted` |
+
+`seq` 只在实际发布时 +1。
+
+## 9. 性能预算
+
+| 阶段 | 跟踪态 | 重定位帧 | 备注 |
+|---|---|---|---|
+| 预处理（灰度/降采样/掩膜） | 8 ms | 8 ms | ≈218×218（以 profile 为准） |
+| 粗层（z=−4，1898×1664） | 0（不跑） | 100 ms（单档）/ 220 ms（双档） | 双档仅在 regime 未知时 |
+| 中+精层（局部 FFT） | 45 ms | 50 ms | 窗口 ≤ 256² |
+| region 判别 / 后处理 | 5 ms | 30 ms | 重叠区多跑一路 |
+| **合计 p95** | **≤ 120 ms** | **≤ 330 ms** | 与 NFR-4 对齐：跟踪 ≤120、重定位 ≤400 |
+
+- 稳态（TRACKING）远低于 NFR-4 的 120 ms p95；重定位每 2 s 最多一次，不影响 p95
+- 超预算处置顺序：降 `drift_check_s` → 降 `coarse_topk` → 降 `fps`，每步记 `locate.budget_exceeded`
+- 内存：粗层灰度画布 3.2 MB + FFT 工作区（float32，约 4×）≈ 13 MB；模板缓存（6 个 region×2 档×3 层）< 5 MB；
+  瓦片在进程内只保留 LRU ≤ 64 MB（NFR-2）
+
+## 10. 参数表
+
+> 下面的数值是**初始猜测**（来自同类项目与几何推导），不是契约：
+> q-9（性能）关闭后用实测回填，届时同步改 §9 预算表。
+
+```toml
+[locate]
+# 尺度档
+span_table_m         = [360, 120]    # 野外 / 城区，顺序即 regime id: open / city
+regime_switch_margin = 0.05
+regime_switch_frames = 2
+
+# 层级
+z_coarse = -4
+z_mid    = -2
+z_fine   = -1
+coarse_topk          = 5
+track_window_px      = 16            # z_fine 上的跟踪窗口（±24 m）
+mid_window_px        = 24
+drift_check_s        = 2.0
+
+# 判据
+confidence_min       = 0.55
+margin_min           = 0.08
+agree_m              = 5.0
+v_max_mps            = 45.0
+jump_max_m           = 45.0
+jump_confirm_frames  = 2
+region_margin        = 0.06   # 重叠 region 的最小分差，低于即判不了
+
+# 方向
+rotation_check       = "auto"        # auto | assume_fixed
+rotation_check_s     = 30
+rotation_angles_deg  = 60            # ±60°，步长 5°
+rotation_margin      = 0.05
+
+# 预处理
+tex_min_std          = 3.0
+publish_delta_m      = 2.5
+publish_interval_s   = 1.0
+mask_adaptive        = false
+```
+
+## 11. 失败模式与诊断
+
+| 现象 | 信号 | `gipos probe` 输出 |
+|---|---|---|
+| 方向没锁 | `rotation_detected` | 最佳角度、0° 分数、判定依据 |
+| 缩放档不对 | 双档分数都低 | 两档各自的峰值分数与位置 |
+| 卡在错误位置 | 漂移校验发现粗层更优 | 跟踪位置 vs 粗层位置的差与分数 |
+| 全黑/纯 UI | `no_texture` | std、掩膜覆盖率 |
+| 重叠 region 判不了 | 分差 < 0.06 | 各 region 的分数与位置（`locate.region_ambiguous`） |
+| 抖动 | 相邻发布位移 1–10 m 反复 | top-2 分数与两点坐标差 |
+
+## 12. 验收测法
+
+| 需求 | 测法 | 判据 |
+|---|---|---|
+| FR-5 | `synthetic` 200 帧（open/city 各半，含噪声/模糊/遮挡/跨瓦片） | p95 ≤ 10 m，拒答 ≤ 5%，误报 0 |
+| FR-5 | `replay/standing-30s` | p95 ≤ 10 m，无跳变 |
+| FR-21 | 夹具：把 8 帧纹理旋转 5°/15°/30° 后混入 | 必须判 `rotation_detected` 且不发布；0° 夹具必须判锁定 |
+| FR-22 | 同一位置分别用 360/120 档渲染 | 两档都命中；错档模板注入时能切档（≤ 2 帧） |
+| FR-9 | 密集图标区域开关掩膜 | 误匹配 ↓ ≥ 80%，置信度中位数 ≥ 关闭时的 95% |
+| FR-10 | 30 min 回放 + 插入 60 s 全黑 | 无跳变；`stale` 只在有过成功观测后出现（首启无值走 `empty`）；恢复 ≤ 2 s |
+| FR-14 | `replay/region-switch`（地表↔地下） | 3 s 内切 region 或停更，无错位；判不了时 `locate.region_ambiguous` |
+| 抖动 | 静止 10 min | 相邻发布位移 p95 ≤ 2 m、max ≤ 10 m；发布次数 ≤ 600 |
+| 性能 | 500 帧跟踪态回放 | p95 ≤ 120 ms；重定位帧 ≤ 400 ms |
+| FR-11 | `pytest -m e2e`（E2E-1..4，见 testing.md §4.1） | 全绿 |
