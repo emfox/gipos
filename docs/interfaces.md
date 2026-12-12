@@ -310,6 +310,8 @@ class RegionInfo:
 - `regions()` 返回**全部**条目（含 `enabled: false`）；调用方不得因为"不认识"就崩
 - `id` 必须匹配 `^[a-z0-9][a-z0-9_-]{0,31}$`（站点键里的冒号不能进 id）
 
+实现：`yuanshen-tiles`（在线）与 `offline-pack`（只读本地目录，布局与在线缓存一致）。
+
 第一个实现 `yuanshen-tiles`：
 
 - 配置来自站点 `webapp.json`（`tiles`/`plugins`，含 `extend` 继承），解析成 `regions.json`（FR-23、geo.md §1/§5）
@@ -318,6 +320,8 @@ class RegionInfo:
 - **格式嗅探**：按 magic bytes 判 PNG/WebP/JPEG，不信扩展名与 `extension` 字段（实测 level 10 是 WebP）
 - 只请求 `z ∈ [-3, 0]`（level 10–13）；其它 zoom 由本地降采样/放大合成，不发请求
 - 缓存：`~/.cache/gipos/tiles/<epoch>/z{z}/{x}_{y}`（无扩展名），可整目录删除
+- 离线包 `offline-pack`：`<root>/<region_id>/z{z}/{x}_{y}`，把缓存目录拷走即是一份离线包
+  （`gipos run --source genshin-x11 --tile-pack DIR`）；缺瓦片报 `MapError`，不联网、不写盘
 - 坏图（尺寸不符/解码失败/全黑）→ 删除并重下一次；连续 3 次失败标记该瓦片不可用 5 min
 
 ## 6. DisplayAdapter

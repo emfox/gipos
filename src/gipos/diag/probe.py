@@ -39,6 +39,7 @@ def run_probe(
     log: EventLog | None = None,
     as_json: bool = False,
     locate: bool = False,
+    tile_pack: str | None = None,
 ) -> dict[str, Any]:
     provider = make_provider(cfg, kind)
     if log is not None:
@@ -87,7 +88,7 @@ def run_probe(
         "verdict": _verdict(durations, sizes, blank),
     }
     if locate:
-        summary["locate"] = _probe_locate(cfg, profile, kind, frames, log)
+        summary["locate"] = _probe_locate(cfg, profile, kind, frames, log, tile_pack)
     if log is not None:
         log.emit("probe.summary", frames=summary["frames"])
     if as_json:
@@ -97,7 +98,9 @@ def run_probe(
     return summary
 
 
-def _probe_locate(cfg: Config, profile: Profile, kind: str, frames: int, log) -> dict[str, Any]:
+def _probe_locate(
+    cfg: Config, profile: Profile, kind: str, frames: int, log, tile_pack: str | None = None
+) -> dict[str, Any]:
     """在采集到的帧上跑一次定位，输出 conf / span / 各阶段耗时。"""
     import os
     from pathlib import Path
@@ -109,7 +112,7 @@ def _probe_locate(cfg: Config, profile: Profile, kind: str, frames: int, log) ->
     table = Path(cfg.map.region_table) if cfg.map.region_table else geo_dir / "regions.json"
     if not table.exists():
         return {"error": f"region table not found: {table}（先跑 calibrate --geo）"}
-    _, regions = load_regions_json(table)
+    table_data, regions = load_regions_json(table)
     region = next((r for r in regions if r.id == profile.region_default), None) or next(
         (r for r in regions if r.enabled), None
     )
@@ -121,7 +124,27 @@ def _probe_locate(cfg: Config, profile: Profile, kind: str, frames: int, log) ->
     mask_path = Path(profile.dir or ".") / profile.mask_path
     mask = load_mask(mask_path) if mask_path.exists() else geometric_mask(profile.roi.w, profile.roi.h)
     provider = make_provider(cfg, kind)
-    locator = Locator(region, provider, profile, cfg.locate, log=log, mask=mask,
+    if tile_pack:
+        from ..maps.offline import OfflineTileProvider
+
+        map_provider = OfflineTileProvider(
+            regions={r.id: r for r in regions}, root=tile_pack,
+            level_offset=cfg.map.level_offset, log=log,
+        )
+    else:
+        from ..maps.tiles import TileProvider
+
+        map_provider = TileProvider(
+            regions={r.id: r for r in regions},
+            tile_url_template=cfg.map.tile_url_template,
+            level_offset=cfg.map.level_offset,
+            cache_dir=cfg.map.cache_dir,
+            epoch=str(table_data.get("epoch") or "unknown"),
+            cache_limit_mb=cfg.map.cache_limit_mb,
+            cache_readonly=cfg.map.cache_readonly,
+            log=log,
+        )
+    locator = Locator(region, map_provider, profile, cfg.locate, log=log, mask=mask,
                       backend=cfg.locate.match_backend)
     provider.open(profile)
     try:
@@ -148,6 +171,10 @@ def _probe_locate(cfg: Config, profile: Profile, kind: str, frames: int, log) ->
             )
     finally:
         provider.close()
+        try:
+            map_provider.close()
+        except Exception:
+            pass
     hits = [row for row in rows if row["reason"] == "hit"]
     return {
         "region": region.id,

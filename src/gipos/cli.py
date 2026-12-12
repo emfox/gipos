@@ -36,6 +36,7 @@ def build_parser() -> argparse.ArgumentParser:
     run.add_argument("--source", default="manual", choices=("manual", "replay", "genshin-x11"))
     run.add_argument("--replay-dir", default=None)
     run.add_argument("--bind", default=None, help="override bus.http.bind")
+    run.add_argument("--tile-pack", default=None, help="offline tile pack dir (no network)")
 
     cal = sub.add_parser("calibrate", help="produce a profile (ROI + mask + self-check)")
     cal.add_argument("--out", default=None, help="profile output directory")
@@ -52,6 +53,7 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("--provider", default="x11", choices=("x11", "dir", "synthetic"))
     probe.add_argument("--profile", default=None, help="profile id or path")
     probe.add_argument("--locate", action="store_true", help="run the locator on captured frames")
+    probe.add_argument("--tile-pack", default=None, help="offline tile pack dir (no network)")
 
     status = sub.add_parser("status", help="print effective config and health")
     status.add_argument("--regions", default=None, help="path to regions.json")
@@ -158,7 +160,7 @@ def _dispatch(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
         profile = _pick_profile(cfg, args.profile, log)
         summary = run_probe(
             cfg, profile, frames=args.frames, kind=args.provider, log=log,
-            as_json=args.json, locate=args.locate,
+            as_json=args.json, locate=args.locate, tile_pack=args.tile_pack,
         )
         return EXIT_OK if summary["verdict"].startswith("capture OK") else 4
 
@@ -261,7 +263,7 @@ if __name__ == "__main__":
     sys.exit(main())
 
 
-def _build_genshin_source(cfg: Config, log: EventLog):
+def _build_genshin_source(cfg: Config, log: EventLog, tile_pack: str | None = None):
     """实机源：profile + regions.json + x11 provider → GenshinSource。"""
     import os
     from pathlib import Path
@@ -303,17 +305,27 @@ def _build_genshin_source(cfg: Config, log: EventLog):
         fps=cfg.x11.fps,
     )
     provider.log = log
-    tiles = TileProvider(
-        regions={r.id: r for r in regions},
-        tile_url_template=cfg.map.tile_url_template,
-        level_offset=cfg.map.level_offset,
-        cache_dir=cfg.map.cache_dir,
-        epoch=str(table.get("epoch") or "unknown"),
-        sniff=cfg.map.sniff_tile_format,
-        cache_limit_mb=cfg.map.cache_limit_mb,
-        cache_readonly=cfg.map.cache_readonly,
-        log=log,
-    )
+    if tile_pack:
+        from .maps.offline import OfflineTileProvider
+
+        tiles = OfflineTileProvider(
+            regions={r.id: r for r in regions},
+            root=tile_pack,
+            level_offset=cfg.map.level_offset,
+            log=log,
+        )
+    else:
+        tiles = TileProvider(
+            regions={r.id: r for r in regions},
+            tile_url_template=cfg.map.tile_url_template,
+            level_offset=cfg.map.level_offset,
+            cache_dir=cfg.map.cache_dir,
+            epoch=str(table.get("epoch") or "unknown"),
+            sniff=cfg.map.sniff_tile_format,
+            cache_limit_mb=cfg.map.cache_limit_mb,
+            cache_readonly=cfg.map.cache_readonly,
+            log=log,
+        )
     return GenshinSource(
         profile=profile,
         region=region,
@@ -354,7 +366,7 @@ def _make_source(args: argparse.Namespace, cfg: Config, log: EventLog):
             raise UsageError("--source replay needs --replay-dir")
         return ReplaySource(args.replay_dir, fps=cfg.dir.fps)
     if args.source == "genshin-x11":
-        return _build_genshin_source(cfg, log)
+        return _build_genshin_source(cfg, log, tile_pack=getattr(args, "tile_pack", None))
     if args.source == "manual":
         return ManualSource(
             x=cfg.manual.x,

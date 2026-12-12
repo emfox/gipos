@@ -199,7 +199,7 @@ stateDiagram-v2
 | 加一个地图层（地下/活动图） | region 配置 + 仿射 + 对应瓦片源 | 定位算法、适配器（若已支持该 region） |
 | 换平台（Wayland / Windows） | 一个 `RoiProvider` | 定位与显示 |
 | 换传输（Unix socket / SSE） | 一个 `Bus` 绑定（M4 再评估） | 其余全部 |
-| 离线调试 | `dir` 采集 + `replay` 源 | 其余全部 |
+| 离线调试 | `dir` 采集 + `replay` 源（或 `--tile-pack` 离线底图） | 其余全部 |
 
 ## 10. 关键决策
 
