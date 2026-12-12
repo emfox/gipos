@@ -216,58 +216,38 @@ else:  # 传送 / 切层 / 误匹配
 
 ## 7. region 判定（FR-14，策略：**最大可能支持**）
 
-原则：**能判出来就必须继续出位置**；判不出来先用几何连续性兜，停发只是最后手段。
+实现见 `src/gipos/locate/engine.py::_maybe_switch_region`。核心观察（实测）：
 
-### 7.1 候选集合
+> 重叠图层（地下矿区 `extend` 提瓦特）**共享同一画布几何与 latlng 空间**，所以同一 `(x,y)` 上
+> 两套贴图指向同一地点，只是纹理不同。于是「在同一位置上各跑一次精层 NCC」就是最直接的判别，
+> 不需要额外的粗搜。实测分离度：同层 0.992 / 异层 −0.124（合成变体），真实数据同理。
 
-```python
-candidates = {confirmed_region}                                   # 上次确认，永远在列
-           | {r for r in regions if contains(r.bbox_frame, last_pos)}   # 位置落点
-           | {r for r in regions if r.id in overlaps(confirmed_region)} # 声明重叠
-           | {r for r in regions if contains(r.bbox_frame, coarse_peak_pos)}  # 粗层峰位
-candidates = 按优先级裁剪到 region_candidates_max = 4
-```
+### 7.1 三条路径
 
-优先级：confirmed > 位置命中 > 声明重叠 > 粗层峰位。只对 `enabled` 的 region 建候选。
+1. **冷启动**（还没有历史位置）：先在本图层重定位；若 `conf < cold_confidence_min(0.80)`，
+   依次在其它 enabled 图层上各重定位一次（临时清空历史，避免被跳变门挡住），取最好的那个。
+2. **跳变但不够强**（位移超速度门且 `conf < jump_confidence_min(0.75)`）：先怀疑"换了图层"
+   而不是"真传送"——在**上一位置**上比一次各图层贴图；谁明显更像就切过去。
+3. **跟踪丢失**：连续 `track_fail_to_relocate(3)` 帧没命中 → 重定位；重定位若在本图层找不到候选，
+   同样以「上一位置 + 各图层贴图比对」兜底。
 
-### 7.2 打分
+### 7.2 切换条件与迟滞
 
-对每个候选跑一次精层 NCC（用该 region 的瓦片），得到 `(ncc_i, pos_i)`。
-粗层画布**惰性构建**：只给候选建，LRU 保留 `region_canvas_lru = 3` 张（≈ 3 × 3.2 MB = 10 MB）。
+- 候选集合：`find_candidates(regions, x, y, confirmed=…)`，上限 `region_candidates_max(4)`
+- 切换需要**强证据**：另一图层 `conf ≥ 当前 conf + region_strong_margin(0.10)` 且 `conf ≥ confidence_min`
+- 连续 `region_switch_frames(2)` 帧成立才真正切换；等待期间强制 `mode=relocating`，不在错图层上继续跟踪
+- 切换后 `source.region_switch` 记 `from/to/ncc/reason(cold|strong)`，并按需重建该图层粗层画布（LRU 3 张）
+- 切层本身会跳变：切换成功后豁免一次速度门（位置由新图层的精搜给出，不做二次跳变确认）
 
-### 7.3 决策（三级，优先保住连续性）
+### 7.3 独立测试（`tests/test_locate.py::RegionSwitchTest`）
 
-```
-1) 强证据切换
-   存在 j ≠ confirmed 使 ncc_j ≥ 0.55 且 ncc_j − ncc_confirmed ≥ 0.10
-   → 连续 region_switch_frames(=2) 帧成立 → 切换到 j
-     （豁免一次距离门，因为切层本来就会跳；要求 ncc_j ≥ 0.7 只在无历史时适用）
+用「同几何 + 不同纹理变体」的两个 region 模拟地表/地下：
 
-2) 弱证据：靠几何连续性
-   所有候选分差 < 0.10（典型：地表/地下纹理相似区）
-   → 取"与 last_pos 位移最小"的候选 i，要求位移 ≤ min(v_max·dt, jump_max) 且 ncc_i ≥ 0.55
-     → 接受该位置，**region 保持不变**（不切换、不跳变、不中断）
-
-3) 都不满足
-   → 保持 confirmed region 的 last_pos，置 stale=true，记 locate.region_ambiguous
-     （最后一手，不是默认行为；持续 region_ambiguous_max_s = 30 s 才提示用户"该区域暂不支持"）
-```
-
-为什么第 2 级用连续性：地表与地下的纹理在小地图上常常高度相似（同一条路、同一座桥），
-但**坐标跳变**几乎不会同时发生——用"哪套瓦片算出来的位置更接近上一次"来判别，
-比单看分数稳得多，而且不需要额外开销（候选本来就各跑了一次）。
-
-### 7.4 切换与恢复
-
-- 切换成功后 `region` 更新，`span_candidates` 改用新 region 的候选表，`cave_mask` 同步（§6）
-- `source.region_switch` 记 `from`/`to`/`ncc`/`reason`（`strong` | `continuity`）
-- 切层后**不重置** `seq`，也不发 `stale`（位置本身连续）；适配器不应因此暂停跟随
-- 若新 region `enabled: false`：保持旧 region + `stale`，并给一条"该地图层不支持"的提示（只在进入时提示一次）
-
-### 7.5 全量覆盖
-
-`regions.json` 覆盖站点全部 `tiles`/`plugins` 条目（geo.md §2.3/§2.4），
-因此"新增一个地图层"对我们的工作量是**零代码**：站点更新 → 重跑 `calibrate --geo` → 新表生效。
+| 场景 | 期望 | 实测 |
+|---|---|---|
+| 一开始就在另一层 | 2 帧内切过去并命中 | ✅ |
+| 一直在地表 | 不切换 | ✅ |
+| 走进地下（纹理突变） | 跟踪丢失→重定位→切层→命中，期间不发错位置 | ✅ |
 
 ## 8. 节流发布
 
@@ -332,12 +312,14 @@ track_fail_to_relocate = 3
 
 # 判据
 confidence_min       = 0.55
+cold_confidence_min   = 0.80   # 冷启动/换图层：太低就别信
 track_confidence_min  = 0.65   # 跟踪态更严
 margin_min           = 0.08
 agree_m              = 5.0
 v_max_mps            = 45.0
 jump_max_m           = 45.0
 jump_confirm_frames  = 2
+jump_confidence_min  = 0.75   # 低于它先怀疑"换图层"
 region_candidates_max   = 4
 region_switch_frames    = 2
 region_strong_margin    = 0.10   # 强证据：切换阈值

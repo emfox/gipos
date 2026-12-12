@@ -45,7 +45,9 @@ def _value_noise(x: np.ndarray, y: np.ndarray, cell: float, seed: int) -> np.nda
     return top * (1 - ty) + bot * ty
 
 
-def texture(fx: float | np.ndarray, fy: float | np.ndarray) -> np.ndarray:
+def texture(
+    fx: float | np.ndarray, fy: float | np.ndarray, variant: int = 0
+) -> np.ndarray:
     """确定性、无周期的平滑地形（米 → 0..255 灰度）。
 
     三个八度（400 / 100 / 25 m）+ 少量地标。**必须无周期**：早期版本用 120 m 网格，
@@ -53,22 +55,28 @@ def texture(fx: float | np.ndarray, fy: float | np.ndarray) -> np.ndarray:
     """
     x = np.asarray(fx, dtype=np.float32)
     y = np.asarray(fy, dtype=np.float32)
+    seed0 = 1 + variant * 17
     v = 128.0
-    v = v + 46.0 * (_value_noise(x, y, 400.0, 1) - 0.5)
-    v = v + 30.0 * (_value_noise(x, y, 100.0, 2) - 0.5)
-    v = v + 16.0 * (_value_noise(x, y, 25.0, 3) - 0.5)
+    v = v + 46.0 * (_value_noise(x, y, 400.0, seed0) - 0.5)
+    v = v + 30.0 * (_value_noise(x, y, 100.0, seed0 + 1) - 0.5)
+    v = v + 16.0 * (_value_noise(x, y, 25.0, seed0 + 2) - 0.5)
+    if variant:
+        # 变体图层：多一层 10 m 细节，模拟"同一块地面的另一套贴图"
+        v = v + 10.0 * (_value_noise(x, y, 10.0, seed0 + 3) - 0.5)
     # 稀疏地标（400 m 格点上抖动放置），提供强特征且不周期
     gx = np.floor(x / 400.0)
     gy = np.floor(y / 400.0)
-    jx = _hash01(gx.astype(np.int64), gy.astype(np.int64), 7)
-    jy = _hash01(gx.astype(np.int64), gy.astype(np.int64), 8)
+    jx = _hash01(gx.astype(np.int64), gy.astype(np.int64), 7 + variant * 31)
+    jy = _hash01(gx.astype(np.int64), gy.astype(np.int64), 8 + variant * 31)
     cx = (gx + 0.5 + 0.3 * (jx - 0.5)) * 400.0
     cy = (gy + 0.5 + 0.3 * (jy - 0.5)) * 400.0
     v = v + 70.0 * np.exp(-((x - cx) ** 2 + (y - cy) ** 2) / (2 * 9.0**2))
     return np.clip(v, 0, 255)
 
 
-def grid_of_tile(region: Region, z: int, tx: int, ty: int) -> tuple[np.ndarray, np.ndarray]:
+def grid_of_tile(
+    region: Region, z: int, tx: int, ty: int
+) -> tuple[np.ndarray, np.ndarray]:
     """返回该瓦片内每个像素对应的 frame 坐标（米），形状 (256, 256)。
 
     瓦片 (tx,ty) 覆盖 native 画布像素 [t*256, (t+1)*256)；画布像素 = (latlng+center)·2^z。
@@ -85,18 +93,24 @@ def grid_of_tile(region: Region, z: int, tx: int, ty: int) -> tuple[np.ndarray, 
     return k0 * lat, -k0 * lng
 
 
-def render_tile(region: Region, z: int, tx: int, ty: int) -> np.ndarray:
+def render_tile(region: Region, z: int, tx: int, ty: int, variant: int = 0) -> np.ndarray:
     fx, fy = grid_of_tile(region, z, tx, ty)
-    g = texture(fx, fy)
+    g = texture(fx, fy, variant)
     return np.repeat(g[:, :, None], 3, axis=2).astype(np.uint8)
 
 
 class ProceduralTileProvider:
     """与 TileProvider 同形的接口子集：只给已就绪的瓦片，没有网络。"""
 
-    def __init__(self, regions: dict[str, Region], epoch: str = "proc") -> None:
+    def __init__(
+        self,
+        regions: dict[str, Region],
+        epoch: str = "proc",
+        variants: dict[str, int] | None = None,
+    ) -> None:
         self.regions = regions
         self.epoch = epoch
+        self.variants = dict(variants or {})
         self.fetched = 0
 
     def _region(self, region_id: str) -> Region:
@@ -107,7 +121,7 @@ class ProceduralTileProvider:
 
     def tile_nowait(self, region_id: str, z: int, x: int, y: int) -> np.ndarray:
         self.fetched += 1
-        return render_tile(self._region(region_id), z, x, y)
+        return render_tile(self._region(region_id), z, x, y, self.variants.get(region_id, 0))
 
     def tile_blocking(self, region_id: str, z: int, x: int, y: int, timeout: float = 1.0) -> np.ndarray:
         return self.tile_nowait(region_id, z, x, y)
@@ -135,6 +149,7 @@ def render_minimap(
     region: Region,
     spec: RenderSpec,
     mask: np.ndarray | None = None,
+    variant: int = 0,
 ) -> np.ndarray:
     """按 frame 坐标渲染一块「小地图」：真值在图像正中。"""
     d = spec.diameter_px
@@ -143,7 +158,7 @@ def render_minimap(
     idx = np.arange(d, dtype=np.float32) - half
     xs = truth[0] + idx[None, :] * m_per_px
     ys = truth[1] - idx[:, None] * m_per_px  # 行向下 = 向南
-    g = texture(xs, ys)
+    g = texture(xs, ys, variant)
     rng = np.random.default_rng(0)
     if spec.noise_sigma > 0:
         g = g + rng.normal(0.0, spec.noise_sigma, g.shape)

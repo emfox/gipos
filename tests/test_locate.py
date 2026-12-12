@@ -206,6 +206,85 @@ class TrackingTest(unittest.TestCase):
         self.assertIn("drift", second.timings)
 
 
+class RegionSwitchTest(unittest.TestCase):
+    """多层判别：同一 (x,y) 上哪个图层的贴图更像，就切到谁（FR-14）。"""
+
+    @classmethod
+    def setUpClass(cls):
+        cls.base = make_region()
+        cls.under = Region(
+            id="under",
+            site_key="under",
+            code="under",
+            extend="test",
+            center=cls.base.center,
+            size=cls.base.size,
+            tiles_offset=cls.base.tiles_offset,
+            bbox=cls.base.bbox,
+            bbox_source="size",
+            overlaps=("test",),
+            cave_mask=True,
+            span_candidates=(360.0,),
+        )
+        cls.provider = ProceduralTileProvider(
+            {"test": cls.base, "under": cls.under}, variants={"test": 0, "under": 1}
+        )
+        cls.cfg = LocateCfg(
+            span_table_m=[360.0], z_sweep=-5, z_fine=-1,
+            confidence_min=0.55, margin_min=0.05,
+            rotation_check="assume_fixed", drift_check_s=100.0,
+            region_strong_margin=0.10, region_switch_frames=2,
+        )
+        cls.profile = make_profile(218)
+        cls.truth = (2000.0, -1500.0)
+
+    def make_locator(self):
+        locator = Locator(
+            self.base, self.provider, self.profile, self.cfg,
+            mask=minimap_mask(218), regions=[self.base, self.under],
+        )
+        locator.prepare()
+        return locator
+
+    def frame(self, variant: int):
+        return render_minimap(self.truth, self.base, RenderSpec(span_m=360.0, diameter_px=218), variant=variant)
+
+    def test_switches_to_the_matching_layer(self):
+        """一开始就在另一层：重定位阶段比较两套贴图 → 2 帧内切过去。"""
+        locator = self.make_locator()
+        results = [locator.locate(self.frame(1)) for _ in range(3)]
+        self.assertEqual(locator.region.id, "under", [r.reason for r in results])
+        hit = next(r for r in results if r.reason == "hit")
+        self.assertLessEqual(float(np.hypot(hit.x - self.truth[0], hit.y - self.truth[1])), 10.0)
+        self.assertGreater(float(hit.confidence), 0.55)
+        self.assertEqual(hit.region, "under")
+
+    def test_stays_on_surface_when_surface_matches(self):
+        locator = self.make_locator()
+        for _ in range(3):
+            result = locator.locate(self.frame(0))
+            self.assertEqual(result.reason, "hit")
+        self.assertEqual(locator.region.id, "test")
+        self.assertEqual(result.region, "test")
+
+    def test_switches_when_entering_the_other_layer(self):
+        """走进地下：跟踪丢失 → 重定位 → 比较贴图 → 切层，期间不得发出错位置。"""
+        locator = self.make_locator()
+        for _ in range(2):
+            self.assertEqual(locator.locate(self.frame(0)).reason, "hit")
+        self.assertEqual(locator.region.id, "test")
+        hits_after = []
+        for _ in range(10):
+            result = locator.locate(self.frame(1))
+            if result.reason == "hit":
+                hits_after.append(result)
+                break
+        self.assertTrue(hits_after, "切层后一直没命中")
+        self.assertEqual(locator.region.id, "under")
+        final = hits_after[0]
+        self.assertLessEqual(float(np.hypot(final.x - self.truth[0], final.y - self.truth[1])), 10.0)
+
+
 class TemplateTest(unittest.TestCase):
     def test_template_sizes_match_spec(self):
         # docs/localization.md §4.1：tpl = span·2^z / k0

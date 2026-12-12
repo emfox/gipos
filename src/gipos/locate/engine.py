@@ -17,7 +17,7 @@ from ..core.errors import MapError
 from ..core.events import EventLog
 from ..maps.canvas import CanvasImage, build_canvas, build_window
 from ..maps.match import ncc_map, ncc_map_multi, peak, top_k
-from ..maps.regions import Region
+from ..maps.regions import Region, find_candidates
 from ..profile.store import Profile
 from .rotation import RotationVerdict, check_rotation
 
@@ -110,8 +110,16 @@ class Locator:
         log: EventLog | None = None,
         mask: np.ndarray | None = None,
         backend: str = "auto",
+        regions: list[Region] | None = None,
     ) -> None:
         self.region = region
+        all_regions = list(regions or [region])
+        if region.id not in {r.id for r in all_regions}:
+            all_regions.append(region)
+        self.regions = {r.id: r for r in all_regions}
+        self._canvases: dict[str, CanvasImage] = {}
+        self._pending_region: str | None = None
+        self._pending_region_count = 0
         self.provider = provider
         self.profile = profile
         self.cfg = cfg
@@ -138,9 +146,22 @@ class Locator:
 
         return geometric_mask(self.profile.roi.w, self.profile.roi.h)
 
-    def prepare(self) -> CanvasImage:
+    def prepare(self, region_id: str | None = None) -> CanvasImage:
+        if region_id is not None:
+            self.region = self.regions[region_id]
+        cached = self._canvases.get(self.region.id)
+        if cached is not None:
+            self.coarse = cached
+            return cached
         t0 = time.perf_counter()
         self.coarse = build_canvas(self.region, self.provider, self.cfg.z_sweep, log=self.log)
+        # LRU：最多留 region_canvas_lru 张（每张 ≈3 MB）
+        self._canvases[self.region.id] = self.coarse
+        while len(self._canvases) > max(1, int(getattr(self.cfg, "region_canvas_lru", 3))):
+            oldest = next(iter(self._canvases))
+            if oldest == self.region.id and len(self._canvases) > 1:
+                oldest = next(k for k in self._canvases if k != self.region.id)
+            self._canvases.pop(oldest, None)
         if self.coarse.tiles_ok == 0:
             raise MapError("no tiles for coarse canvas (map unavailable)")
         if self.log is not None:
@@ -244,11 +265,72 @@ class Locator:
 
     def _relocate(self, gray: np.ndarray, timings: dict[str, float], t_start: float) -> LocateResult:
         spans = list(self.region.span_candidates or self.cfg.span_table_m)
+        cold = self._last is None
+        result = self._relocate_in_region(gray, timings, t_start, spans)
+        # 冷启动且本图层不像：换其它候选图层再试一次（地下/渊下宫/活动图）
+        cold_min = getattr(self.cfg, "cold_confidence_min", 0.80)
+        weak = result.confidence < cold_min or result.reason in ("ambiguous", "low_conf", "no_match")
+        if cold and weak:
+            alt = self._try_other_region(gray, timings, t_start, spans)
+            if alt is not None:
+                return alt
+        return result
+
+    def _try_other_region(
+        self, gray: np.ndarray, timings: dict[str, float], t_start: float, spans: list[float]
+    ) -> LocateResult | None:
+        """冷启动兜底：在其它 enabled 图层上各跑一次重定位，取最好的那个。"""
+        current = self.region
+        limit = max(1, int(getattr(self.cfg, "region_candidates_max", 4)))
+        best: LocateResult | None = None
+        tried = 0
+        # 冷启动试其它图层：临时清掉历史位置，否则会被"跳变确认"挡住（那是另一套假设）
+        saved_last = self._last
+        saved_mode = self.mode
+        for rid, region in list(self.regions.items()):
+            if rid == current.id or not region.enabled or tried >= limit - 1:
+                continue
+            tried += 1
+            try:
+                self.prepare(rid)
+            except Exception:
+                continue
+            self._last = None
+            self.mode = "relocating"
+            alt = self._relocate_in_region(gray, timings, t_start, list(region.span_candidates or spans))
+            if alt.reason == "hit" and (best is None or alt.confidence > best.confidence):
+                best = alt
+        if best is None:
+            # 恢复原图层与历史状态
+            self._last = saved_last
+            self.mode = saved_mode
+            try:
+                self.prepare(current.id)
+            except Exception:
+                pass
+            return None
+        if self.log is not None:
+            self.log.emit("source.region_switch", **{"from": current.id, "to": best.region, "ncc": round(best.confidence, 3), "reason": "cold"})
+        return best
+
+    def _relocate_in_region(
+        self, gray: np.ndarray, timings: dict[str, float], t_start: float, spans: list[float]
+    ) -> LocateResult:
         t0 = time.perf_counter()
         coarse_results = self._coarse_search(gray, spans)
         timings["coarse"] = (time.perf_counter() - t0) * 1000
         if not coarse_results:
             timings["total"] = (time.perf_counter() - t_start) * 1000
+            if self._last is not None:
+                # 本图层已经不像了：用上一位置在候选图层里找更像的那张图（切层/地下）
+                span = self._last_span or spans[0]
+                switched = self._maybe_switch_region(gray, self._last[0], self._last[1], 0.0, span, timings)
+                if switched is not None:
+                    region, conf, x, y = switched
+                    self.mode = "tracking"
+                    self._accept(x, y, conf, span)
+                    self._stats["hits"] += 1
+                    return LocateResult(x, y, region.id, span, conf, self.cfg.margin_min, "hit", timings, {})
             self._on_hold()
             return LocateResult(None, None, self.region.id, None, 0.0, 0.0, "ambiguous", timings, {})
 
@@ -270,8 +352,23 @@ class Locator:
             dt = min(max(time.monotonic() - self._last[2], 0.5), 1.0)
             gate = min(self.cfg.v_max_mps * dt, self.cfg.jump_max_m)
             if float(np.hypot(x - self._last[0], y - self._last[1])) > gate:
+                # 跳变但不强：先怀疑是"换了图层"而不是"真的传送"，在上一位置比一次贴图
+                if conf < getattr(self.cfg, "jump_confidence_min", 0.75):
+                    switched = self._maybe_switch_region(
+                        gray, self._last[0], self._last[1], 0.0, span, timings
+                    )
+                    if switched is not None:
+                        region, sconf, sx, sy = switched
+                        self.mode = "tracking"
+                        self._accept(sx, sy, sconf, span)
+                        self._stats["hits"] += 1
+                        return LocateResult(sx, sy, region.id, span, sconf, self.cfg.margin_min, "hit", timings, {})
                 if not self._confirm_jump(x, y, conf):
                     return LocateResult(None, None, self.region.id, span, conf, margin, "jump", timings, {})
+        switched = self._maybe_switch_region(gray, x, y, conf, span, timings)
+        if switched is not None:
+            _region, conf, x, y = switched
+            margin = max(margin, self.cfg.margin_min)
         self.mode = "tracking"
         self._accept(x, y, conf, span)
         self._stats["hits"] += 1
@@ -336,11 +433,13 @@ class Locator:
         center: tuple[float, float],
         span: float,
         search_half: int,
+        region: Region | None = None,
     ) -> tuple[float, float, float, float] | None:
         """在 frame 点 center 附近做一次 z_fine 掩膜 NCC，返回 (conf, margin, x, y)。"""
+        region = region or self.region
         tpl_px = template_px(span, self.cfg.z_fine)
         half = search_half + tpl_px // 2 + 2
-        window = build_window(self.region, self.provider, self.cfg.z_fine, center, half, log=self.log)
+        window = build_window(region, self.provider, self.cfg.z_fine, center, half, log=self.log)
         if window.tiles_ok == 0:
             return None
         tpl = resize_for_match(gray, tpl_px, tpl_px)
@@ -351,7 +450,7 @@ class Locator:
         margin = float(peaks[0][0] - peaks[1][0]) if len(peaks) > 1 else float(peaks[0][0])
         px = window.origin_px[0] + c + tpl_px / 2.0
         py = window.origin_px[1] + r + tpl_px / 2.0
-        x, y = self.region.px_to_frame(px, py, self.cfg.z_fine)
+        x, y = region.px_to_frame(px, py, self.cfg.z_fine)
         return (float(value), margin, float(x), float(y))
 
     def _fine_search(
@@ -411,6 +510,70 @@ class Locator:
                     )
                 return None
         return best
+
+    # ---- 多层判别（FR-14） ----
+
+    def _maybe_switch_region(
+        self,
+        gray: np.ndarray,
+        x: float,
+        y: float,
+        baseline_conf: float,
+        span: float,
+        timings: dict[str, float],
+    ) -> tuple[Region, float, float, float] | None:
+        """在同一 frame 位置上比较其它候选 region 的贴图：谁更像就切到谁（FR-14）。
+
+        实测依据（docs/geo.md §2.2）：地表与地下共享画布几何，同一 (x,y) 上纹理不同，
+        所以「在同一位置各跑一次精层 NCC」就是最直接的判别方式，不需要额外搜索。
+        """
+        max_regions = max(1, int(getattr(self.cfg, "region_candidates_max", 4)))
+        candidates = find_candidates(
+            self.regions.values(), x, y, confirmed=self.region.id, limit=max_regions
+        )
+        if len(candidates) <= 1:
+            return None
+        t0 = time.perf_counter()
+        best_region: Region = self.region
+        best_conf = baseline_conf
+        best_xy = (x, y)
+        for region in candidates:
+            if region.id == self.region.id:
+                continue
+            got = self._fine_at(gray, (x, y), span, 4, region=region)
+            if got is None:
+                continue
+            rconf, _rmargin, rx, ry = got
+            if rconf > best_conf + self.cfg.region_strong_margin and rconf >= self.cfg.confidence_min:
+                best_region, best_conf, best_xy = region, rconf, (rx, ry)
+        timings["region_probe"] = (time.perf_counter() - t0) * 1000
+        if best_region.id == self.region.id:
+            self._pending_region = None
+            self._pending_region_count = 0
+            return None
+        if self._pending_region == best_region.id:
+            self._pending_region_count += 1
+        else:
+            self._pending_region = best_region.id
+            self._pending_region_count = 1
+        if self._pending_region_count < self.cfg.region_switch_frames:
+            # 已有更强的候选图层：下一帧直接重定位再判一次，别在错误图层上继续跟踪
+            self.mode = "relocating"
+            return None
+        old = self.region.id
+        self.region = best_region
+        self._pending_region = None
+        self._pending_region_count = 0
+        if self.log is not None:
+            self.log.emit(
+                "source.region_switch",
+                **{"from": old, "to": best_region.id, "ncc": round(best_conf, 3), "reason": "strong"},
+            )
+        try:
+            self.prepare(best_region.id)
+        except Exception:
+            pass
+        return (best_region, best_conf, best_xy[0], best_xy[1])
 
     # ---- 跳变确认 ----
 

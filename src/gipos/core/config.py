@@ -249,11 +249,13 @@ class LocateCfg:
     track_fail_to_relocate: int = 3
     confidence_min: float = 0.55
     track_confidence_min: float = 0.65
+    cold_confidence_min: float = 0.80
     margin_min: float = 0.08
     agree_m: float = 5.0
     v_max_mps: float = 45.0
     jump_max_m: float = 45.0
     jump_confirm_frames: int = 2
+    jump_confidence_min: float = 0.75
     region_candidates_max: int = 4
     region_switch_frames: int = 2
     region_strong_margin: float = 0.10
@@ -375,11 +377,13 @@ _SCHEMA: dict[str, dict[str, _Spec]] = {
         "track_fail_to_relocate": _Spec(3, _int(1, 20)),
         "confidence_min": _Spec(0.55, _float(0.0, 1.0)),
         "track_confidence_min": _Spec(0.65, _float(0.0, 1.0)),
+        "cold_confidence_min": _Spec(0.80, _float(0.0, 1.0)),
         "margin_min": _Spec(0.08, _float(0.0, 1.0)),
         "agree_m": _Spec(5.0, _float(0.0, 1000.0)),
         "v_max_mps": _Spec(45.0, _float(0.0, 200.0)),
         "jump_max_m": _Spec(45.0, _float(0.0, 1000.0)),
         "jump_confirm_frames": _Spec(2, _int(1, 20)),
+        "jump_confidence_min": _Spec(0.75, _float(0.0, 1.0)),
         "region_candidates_max": _Spec(4, _int(1, 16)),
         "region_switch_frames": _Spec(2, _int(1, 20)),
         "region_strong_margin": _Spec(0.10, _float(0.0, 1.0)),
