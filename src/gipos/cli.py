@@ -56,6 +56,10 @@ def build_parser() -> argparse.ArgumentParser:
     status = sub.add_parser("status", help="print effective config and health")
     status.add_argument("--regions", default=None, help="path to regions.json")
 
+    serve = sub.add_parser("serve", help="serve the leaflet-web test page")
+    serve.add_argument("--port", type=int, default=8766)
+    serve.add_argument("--dir", default=None)
+
     cli = sub.add_parser("cli", help="CLI display adapter (polls the bus)")
     cli.add_argument("--url", default=None)
     cli.add_argument("--interval", type=float, default=0.5)
@@ -164,6 +168,9 @@ def _dispatch(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
         status = collect_status(cfg, region_table=args.regions)
         print_status(status, args.json)
         return EXIT_OK
+
+    if args.command == "serve":
+        return _serve(args)
 
     if args.command == "cli":
         url = args.url or f"http://{cfg.http.bind}"
@@ -317,3 +324,24 @@ def _build_genshin_source(cfg: Config, log: EventLog):
         backend=cfg.locate.match_backend,
         frame=cfg.source.frame,
     )
+
+
+def _serve(args: argparse.Namespace) -> int:
+    """起一个静态服务器，托管 adapters/leaflet-web（本地验证适配器用）。"""
+    import functools
+    from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
+    from pathlib import Path
+
+    root = Path(args.dir) if args.dir else Path(__file__).resolve().parents[2] / "adapters" / "leaflet-web"
+    if not root.is_dir():
+        raise UsageError(f"serve dir not found: {root}")
+    handler = functools.partial(SimpleHTTPRequestHandler, directory=str(root))
+    server = ThreadingHTTPServer(("127.0.0.1", args.port), handler)
+    print(f"gipos: serving {root} at http://127.0.0.1:{args.port}/testpage.html", file=sys.stderr, flush=True)
+    try:
+        server.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        server.server_close()
+    return EXIT_OK

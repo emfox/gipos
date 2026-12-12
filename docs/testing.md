@@ -17,7 +17,8 @@
 | L1 单元 | 纯 numpy | NCC、仿射、掩膜生成、Position 校验、配置校验、节流/迟滞 | < 10 s |
 | L2 端口集成 | 假实现或回放 | `PositionSource` × 假 MapProvider × 假 Bus；`Bus` 两种绑定同用例 | < 30 s |
 | L3 端到端 | `dir`/`synthetic` + 瓦片快照 | 采集→定位→总线→`cli` 适配器全链路 | ≤ 180 s（用 `--no-realtime` 按帧跑，不按 2 fps 节拍） |
-| L4 手工 | 真游戏 | 见 §7 | 每次发版 |
+| L3.5 适配器 JS | node（`node --test 'adapters/leaflet-web/*.test.js'`） | 纯数学 + 最小 DOM 跑通抓实例/校验/居中/拒收 | < 1 s |
+| L4 手工 | 真游戏 + 真站点 | 见 §7 | 每次发版 |
 
 ## 3. 夹具
 

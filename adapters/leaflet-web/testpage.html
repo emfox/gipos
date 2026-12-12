@@ -1,0 +1,39 @@
+<!doctype html>
+<html lang="zh">
+<head>
+  <meta charset="utf-8">
+  <title>gipos · leaflet-web 适配器测试页</title>
+  <style>
+    body { font: 14px/1.6 ui-monospace, monospace; margin: 24px; color: #222; }
+    h1 { font-size: 18px; }
+    #map { border: 1px solid #ccc; padding: 12px; min-height: 3em; background: #fafafa; }
+    .hint { color: #666; }
+    code { background: #f2f2f2; padding: 1px 4px; }
+  </style>
+</head>
+<body>
+  <h1>gipos · leaflet-web 适配器测试页</h1>
+  <p class="hint">
+    这个页面用 <code>fake-leaflet.js</code> 模拟站点的线性 CRS，加载真实的
+    <code>gipos.user.js</code>。起一个总线后刷新即可看到"跟随中"：
+    <br>
+    <code>gipos run --source manual</code> &nbsp;或&nbsp; <code>gipos run --source genshin-x11</code>
+    <br>
+    想看暂停：在控制台执行 <code>__gipos.following = false</code>，或点面板里的按钮。
+  </p>
+  <div id="map">fake map</div>
+
+  <script>
+    // 允许用 ?bus= 覆盖总线地址
+    var q = new URLSearchParams(location.search);
+    if (q.get("bus")) window.__GIPOS_BUS = q.get("bus");
+  </script>
+  <script src="fake-leaflet.js"></script>
+  <script src="gipos.user.js"></script>
+  <script>
+    // 建图并喂一次"用户拖动"，用来验证暂停跟随
+    window.__testMap = new L.Map(document.getElementById("map"));
+    window.__testMap.setView(L.latLng(0, 0), -4);
+  </script>
+</body>
+</html>

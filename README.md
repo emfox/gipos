@@ -28,7 +28,7 @@
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | Spec | 需求、架构、接口契约、坐标、算法、采集、测试、实测门 | **v0.5 草案，待评审** |
-| M0 | 总线 + `leaflet-web` 适配器 | 总线已实现（HTTP/inproc），`leaflet-web` 未开始 |
+| M0 | 总线 + `leaflet-web` 适配器 | 总线已实现；`leaflet-web` userscript + 本地测试页已写（真站点注入待你验） |
 | M1 | 采集 + ROI 标定 + `dir` 回放 | **进行中**：`x11`/`dir`/`synthetic` 采集、profile、标定、`probe`/`status` 已可用 |
 | M2 | 定位（瓦片 NCC）+ 区域处理 | **进行中**：瓦片端口、两级 FFT-NCC、`locate`、`genshin-x11` 源、`probe --locate` 已可跑；多层判别与真机验收待做 |
 | M3 | 总线与适配器通用化、长跑 | 未开始 |
@@ -54,6 +54,10 @@ PYTHONPATH=src python3 -m gipos run --source manual
 
 # 4) 另一个终端：CLI 适配器
 PYTHONPATH=src python3 -m gipos cli --url http://127.0.0.1:8765
+
+# 5) 网页地图适配器（本地先验证，再装到浏览器）
+make serve        # http://127.0.0.1:8766/testpage.html
+# 真站点：Tampermonkey 新建脚本，粘 adapters/leaflet-web/gipos.user.js，打开 v3.yuanshen.site
 
 # 5) 状态
 PYTHONPATH=src python3 -m gipos status
@@ -82,6 +86,8 @@ make test        # 107 个用例；X11 用例自动起 Xvfb
 - 多层判别已接：同位置比对各图层贴图（实测同层 0.99 / 异层 −0.12）；冷启动、弱跳变、跟丢三条路径都会尝试换层；
   **真机切层验收仍待做**
 - 方向锁定检测已实现但**还没在真机上验证过**（需要游戏窗口）
+- `leaflet-web` 适配器的纯数学与"浏览器路径"（最小 DOM + 假 fetch）有 node 测试；
+  真实 Tampermonkey 注入与站点 Leaflet 实例抓取需要你在浏览器里点一次
 - 性能基线：采集 18 ms（真实窗口）、粗搜两级 26 ms、精搜带掩膜 36 ms、峰值 RSS ≤ 161 MB（`make bench`）
 
 ## 文档
@@ -125,7 +131,7 @@ src/gipos/
   capture/       x11 / wayland-portal / dir(回放) / synthetic
   sources/       genshin-x11 / manual / replay
   maps/          yuanshen-tiles / offline-pack
-  adapters/      leaflet-web / cli（overlay 见 M4）
+  adapters/      leaflet-web（userscript + 测试页）/ cli（overlay 见 M4）
   bus/           inproc / http
   profile/       标定产物读写与适用性校验
   diag/          calibrate / probe / status
@@ -148,6 +154,7 @@ fixtures/        synthetic 用例、replay 目录、瓦片快照
 
 | 版本 | 变更 |
 |---|---|
+| v0.7（M0 收尾） | `leaflet-web` userscript（抓实例/投影校验/居中/暂停/stale 变灰/自禁用）+ fake-leaflet 测试页 + `gipos serve` + 11 个 node 测试 |
 | v0.6（M2 代码） | 瓦片端口、粗层画布/精层窗口、两级 FFT-NCC、`Locate` 引擎、`genshin-x11` 源、`probe --locate`、旋转检测；真实瓦片验证 0 错位 |
 | v0.5 | 待测项从「规范前置条件」改为「实现期实测门」：新增 `gates.md`（G1–G13，含判定点/判据/运行期退化/回填位置）；open-questions 每条挂判定点；新增 D19「数值以实测为准、运行时自检优先」；`/health.gates`；测试门未关闭时 `xfail` 单列 |
 | v0.1.0（代码） | M1 骨架：`core`（Position/配置/日志/PNG）、`capture`（x11/dir/synthetic）、`profile`（含完整性哈希）、`maps`（geo/regions 全量解析）、`bus`（inproc/http）、`adapters/cli`、`diag`（calibrate/probe/status）+ 107 个测试 |

@@ -348,6 +348,9 @@ class DisplayAdapter(Protocol):
 4. `setView(latlng, 保持当前 zoom)` + 一个 circleMarker 打点
 5. 用户拖动/缩放即暂停跟随；`stale=true` 时打点变灰、停止居中
 
+实现位置：`adapters/leaflet-web/gipos.user.js`（纯数学可单测：`node --test 'adapters/leaflet-web/*.test.js'`），
+本地联调用 `gipos serve` 打开 `http://127.0.0.1:8766/testpage.html`（配 `fake-leaflet.js` 模拟线性 CRS）。
+
 注入方式与边界：
 
 - 以**用户脚本**（Tampermonkey/Violentmonkey，`@run-at document-start`）或浏览器扩展注入；
