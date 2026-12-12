@@ -38,6 +38,7 @@ def run_probe(
     kind: str = "x11",
     log: EventLog | None = None,
     as_json: bool = False,
+    locate: bool = False,
 ) -> dict[str, Any]:
     provider = make_provider(cfg, kind)
     if log is not None:
@@ -85,6 +86,8 @@ def run_probe(
         "capture": provider.describe(),
         "verdict": _verdict(durations, sizes, blank),
     }
+    if locate:
+        summary["locate"] = _probe_locate(cfg, profile, kind, frames, log)
     if log is not None:
         log.emit("probe.summary", frames=summary["frames"])
     if as_json:
@@ -92,6 +95,67 @@ def run_probe(
     else:
         print(format_probe(summary))
     return summary
+
+
+def _probe_locate(cfg: Config, profile: Profile, kind: str, frames: int, log) -> dict[str, Any]:
+    """在采集到的帧上跑一次定位，输出 conf / span / 各阶段耗时。"""
+    import os
+    from pathlib import Path
+
+    from ..locate.engine import Locator
+    from ..maps.regions import load_regions_json
+
+    geo_dir = Path(os.path.expanduser(cfg.map.geo_dir))
+    table = Path(cfg.map.region_table) if cfg.map.region_table else geo_dir / "regions.json"
+    if not table.exists():
+        return {"error": f"region table not found: {table}（先跑 calibrate --geo）"}
+    _, regions = load_regions_json(table)
+    region = next((r for r in regions if r.id == profile.region_default), None) or next(
+        (r for r in regions if r.enabled), None
+    )
+    if region is None:
+        return {"error": "no enabled region in table"}
+
+    from ..profile.mask import geometric_mask, load_mask
+
+    mask_path = Path(profile.dir or ".") / profile.mask_path
+    mask = load_mask(mask_path) if mask_path.exists() else geometric_mask(profile.roi.w, profile.roi.h)
+    provider = make_provider(cfg, kind)
+    locator = Locator(region, provider, profile, cfg.locate, log=log, mask=mask,
+                      backend=cfg.locate.match_backend)
+    provider.open(profile)
+    try:
+        locator.prepare()
+        rows = []
+        iterator = provider.frames()
+        for _ in range(max(1, frames)):
+            try:
+                frame = next(iterator)
+            except StopIteration:
+                break
+            result = locator.locate(frame.image)
+            rows.append(
+                {
+                    "reason": result.reason,
+                    "conf": round(result.confidence, 3),
+                    "span": result.span_m,
+                    "x": None if result.x is None else round(result.x, 1),
+                    "y": None if result.y is None else round(result.y, 1),
+                    "total_ms": round(result.timings.get("total", 0.0), 1),
+                    "coarse_ms": round(result.timings.get("coarse", 0.0), 1),
+                    "fine_ms": round(result.timings.get("fine", 0.0), 1),
+                }
+            )
+    finally:
+        provider.close()
+    hits = [row for row in rows if row["reason"] == "hit"]
+    return {
+        "region": region.id,
+        "frames": len(rows),
+        "hits": len(hits),
+        "conf_p50": round(float(np.median([r["conf"] for r in rows])), 3) if rows else None,
+        "rows": rows,
+    }
 
 
 def _verdict(durations: list[float], sizes: set[tuple[int, int]], blank: int) -> str:

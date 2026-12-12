@@ -51,6 +51,7 @@ def build_parser() -> argparse.ArgumentParser:
     probe.add_argument("--frames", type=int, default=10)
     probe.add_argument("--provider", default="x11", choices=("x11", "dir", "synthetic"))
     probe.add_argument("--profile", default=None, help="profile id or path")
+    probe.add_argument("--locate", action="store_true", help="run the locator on captured frames")
 
     status = sub.add_parser("status", help="print effective config and health")
     status.add_argument("--regions", default=None, help="path to regions.json")
@@ -151,7 +152,10 @@ def _dispatch(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
         from .diag.probe import run_probe
 
         profile = _pick_profile(cfg, args.profile, log)
-        summary = run_probe(cfg, profile, frames=args.frames, kind=args.provider, log=log, as_json=args.json)
+        summary = run_probe(
+            cfg, profile, frames=args.frames, kind=args.provider, log=log,
+            as_json=args.json, locate=args.locate,
+        )
         return EXIT_OK if summary["verdict"].startswith("capture OK") else 4
 
     if args.command == "status":
@@ -186,14 +190,21 @@ def _run(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
     status_state: dict[str, Any] = {"source_state": "starting"}
 
     def status_provider() -> dict[str, Any]:
-        return {
-            "source_state": status_state["source_state"],
+        health = status_state.get("health") or {}
+        payload: dict[str, Any] = {
+            "source_state": health.get("state") or status_state["source_state"],
             "source": status_state.get("source"),
             "known_frames": 1,
-            "map": {"ready": False, "cached": 0, "total": 0, "zoom": cfg.locate.z_coarse, "epoch": None},
-            "region": {"current": "teyvat", "candidates": ["teyvat"], "switches": 0},
-            "gates": {"G1": "pending", "G3": "pending"},
+            "map": {"ready": bool(health.get("coarse_ready")), "cached": 0, "total": 0,
+                    "zoom": cfg.locate.z_sweep, "epoch": None},
+            "region": {"current": health.get("region") or cfg.source.region_lock or "teyvat",
+                       "candidates": [], "switches": 0},
+            "gates": {"G1": "pending", "G3": "pending", "G7": "closed"},
         }
+        for key in ("frames", "hits", "holds", "last", "last_error", "frames_captured"):
+            if key in health:
+                payload[key] = health[key]
+        return payload
 
     http = HttpBus(bus, bind=bind, max_body_bytes=cfg.http.max_body_bytes, status_provider=status_provider)
     http.start()
@@ -204,6 +215,8 @@ def _run(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
         if not args.replay_dir:
             raise UsageError("--source replay needs --replay-dir")
         source: Any = ReplaySource(args.replay_dir, fps=cfg.dir.fps)
+    elif args.source == "genshin-x11":
+        source = _build_genshin_source(cfg, log)
     elif args.source == "manual":
         source = ManualSource(
             x=cfg.manual.x,
@@ -214,7 +227,7 @@ def _run(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
         )
     else:
         http.stop()
-        raise UsageError("source genshin-x11 (localization) lands in M2; use --source manual|replay")
+        raise UsageError(f"unknown source: {args.source}")
 
     def publish(pos: Any) -> None:
         result = bus.publish(pos)
@@ -236,6 +249,11 @@ def _run(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
     try:
         while not stop.is_set():
             stop.wait(0.2)
+            try:
+                status_state["health"] = source.health()
+                status_state["source_state"] = status_state["health"].get("state", status_state["source_state"])
+            except Exception:
+                pass
     finally:
         log.emit("source.state", **{"from": status_state["source_state"], "to": "stopping"})
         source.stop()
@@ -246,3 +264,56 @@ def _run(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
 
 if __name__ == "__main__":
     sys.exit(main())
+
+
+def _build_genshin_source(cfg: Config, log: EventLog):
+    """实机源：profile + regions.json + x11 provider → GenshinSource。"""
+    import os
+    from pathlib import Path
+
+    from .capture.x11 import X11Provider
+    from .core.errors import ConfigError
+    from .maps.regions import load_regions_json
+    from .profile.mask import geometric_mask, load_mask
+    from .sources.genshin import GenshinSource
+
+    profile = _pick_profile(cfg, None, log)
+    geo_dir = Path(os.path.expanduser(cfg.map.geo_dir))
+    table_path = Path(cfg.map.region_table) if cfg.map.region_table else geo_dir / "regions.json"
+    if not table_path.exists():
+        raise ConfigError(
+            f"region table not found: {table_path} — run `gipos calibrate --geo` first"
+        )
+    _, regions = load_regions_json(table_path)
+    wanted = cfg.source.region_lock or profile.region_default
+    by_id = {r.id: r for r in regions}
+    region = by_id.get(wanted)
+    if region is None:
+        usable = [r.id for r in regions if r.enabled]
+        raise ConfigError(f"region {wanted!r} not in table; available: {usable}")
+    if not region.enabled:
+        raise ConfigError(f"region {wanted!r} is disabled (no tiles); pick another or re-run calibrate --geo")
+
+    mask_path = Path(profile.dir or ".") / profile.mask_path
+    if mask_path.exists():
+        mask = load_mask(mask_path)
+    else:
+        mask = geometric_mask(profile.roi.w, profile.roi.h)
+
+    provider = X11Provider(
+        window_hint_regex=cfg.x11.window_hint_regex,
+        window_title_regex=cfg.x11.window_title_regex,
+        window_id=cfg.x11.window_id,
+        fps=cfg.x11.fps,
+    )
+    provider.log = log
+    return GenshinSource(
+        profile=profile,
+        region=region,
+        provider=provider,
+        cfg=cfg.locate,
+        log=log,
+        mask=mask,
+        backend=cfg.locate.match_backend,
+        frame=cfg.source.frame,
+    )

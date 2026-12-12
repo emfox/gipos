@@ -236,10 +236,12 @@ class LocateCfg:
     span_table_m: list[float] = field(default_factory=lambda: [360.0, 120.0])
     regime_switch_margin: float = 0.05
     regime_switch_frames: int = 2
+    z_sweep: int = -5
     z_coarse: int = -4
     z_mid: int = -2
     z_fine: int = -1
     coarse_topk: int = 5
+    coarse_verify_topk: int = 6
     track_window_px: int = 16
     mid_window_px: int = 24
     drift_check_s: float = 2.0
@@ -260,6 +262,7 @@ class LocateCfg:
     rotation_angles_deg: int = 60
     rotation_margin: float = 0.05
     tex_min_std: float = 3.0
+    tex_min_grad: float = 2.0
     publish_delta_m: float = 2.5
     publish_interval_s: float = 1.0
     mask_adaptive: bool = False
@@ -356,10 +359,12 @@ _SCHEMA: dict[str, dict[str, _Spec]] = {
         "span_table_m": _Spec([360.0, 120.0], _float_list(10.0, 5000.0)),
         "regime_switch_margin": _Spec(0.05, _float(0.0, 1.0)),
         "regime_switch_frames": _Spec(2, _int(1, 20)),
+        "z_sweep": _Spec(-5, _int(-64, 64)),
         "z_coarse": _Spec(-4, _int(-64, 64)),
         "z_mid": _Spec(-2, _int(-64, 64)),
         "z_fine": _Spec(-1, _int(-64, 64)),
         "coarse_topk": _Spec(5, _int(1, 32)),
+        "coarse_verify_topk": _Spec(6, _int(1, 16)),
         "track_window_px": _Spec(16, _int(1, 512)),
         "mid_window_px": _Spec(24, _int(1, 512)),
         "drift_check_s": _Spec(2.0, _float(0.2, 60.0)),
@@ -380,6 +385,7 @@ _SCHEMA: dict[str, dict[str, _Spec]] = {
         "rotation_angles_deg": _Spec(60, _int(0, 180)),
         "rotation_margin": _Spec(0.05, _float(0.0, 1.0)),
         "tex_min_std": _Spec(3.0, _float(0.0, 255.0)),
+        "tex_min_grad": _Spec(2.0, _float(0.0, 255.0)),
         "publish_delta_m": _Spec(2.5, _float(0.0, 1000.0)),
         "publish_interval_s": _Spec(1.0, _float(0.1, 60.0)),
         "mask_adaptive": _Spec(False, _bool()),

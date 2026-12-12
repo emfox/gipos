@@ -67,8 +67,13 @@ def to_gray_float(image: np.ndarray) -> np.ndarray:
 
 
 def _integral(arr: np.ndarray) -> np.ndarray:
-    out = np.zeros((arr.shape[0] + 1, arr.shape[1] + 1), dtype=np.float32)
-    out[1:, 1:] = np.cumsum(np.cumsum(arr, axis=0, dtype=np.float32), axis=1, dtype=np.float32)
+    """float64 积分图。
+
+    实测教训：画布 950×830 上，float32 的 cumsum 累加到 ~1e9 后精度只剩 ~100，
+    局部平方和会出现灾难性抵消，NCC 会在地图任意位置虚高到 1.0（真实数据上遇到）。
+    """
+    out = np.zeros((arr.shape[0] + 1, arr.shape[1] + 1), dtype=np.float64)
+    out[1:, 1:] = np.cumsum(np.cumsum(arr, axis=0, dtype=np.float64), axis=1, dtype=np.float64)
     return out
 
 
@@ -135,8 +140,16 @@ def ncc_map_numpy(
         wsum = _window_sums(_integral(m), h, w)
         var = s2 - s1 * s1 / np.maximum(wsum, eps)
 
+    num = num.astype(np.float64, copy=False)
+    s1 = s1.astype(np.float64, copy=False)
+    s2 = s2.astype(np.float64, copy=False)
+    wsum = np.asarray(wsum, dtype=np.float64)
+    var = s2 - s1 * s1 / np.maximum(wsum, eps)
     denom = np.sqrt(np.maximum(var, eps) * tvar) + eps
     score = (num - s1 * tsum / np.maximum(wsum, eps)) / denom
+    # 常数窗口（全 0 的空白/海面）没有信息量：分母趋近 eps 会让分数虚高到 1.0，
+    # 必须显式判为 0，否则空白区会成为"最强匹配"。
+    score = np.where(var > eps * 10, score, 0.0)
     return np.clip(score, -1.0, 1.0).astype(np.float32, copy=False)
 
 
@@ -167,6 +180,93 @@ def ncc_map(
     if resolved == "opencv":
         return ncc_map_opencv(image, template), "opencv"
     return ncc_map_numpy(image, template, mask=mask, eps=eps), "numpy"
+
+
+def _prep_mask(mask: np.ndarray | None, tpl: np.ndarray) -> np.ndarray | None:
+    if mask is None:
+        return None
+    m = np.asarray(mask)
+    if m.shape != tpl.shape:
+        raise MapError(f"mask shape {m.shape} != template {tpl.shape}")
+    return (m > 127 if m.dtype == np.uint8 else m != 0).astype(np.float32)
+
+
+def ncc_map_multi(
+    image: np.ndarray,
+    templates: list[tuple[np.ndarray, np.ndarray | None]],
+    backend: str = "auto",
+    eps: float = 1e-6,
+) -> list[tuple[np.ndarray, str]]:
+    """一次图像 FFT 复用给多个模板（双尺度档粗搜就靠它）。
+
+    返回 [(score, backend), ...]，顺序与输入一致。OpenCV 后端逐模板调用；
+    任一模板带掩膜 → 该模板回落 numpy（掩膜路径的图像 FFT 也在本函数内复用）。
+    """
+    if not templates:
+        return []
+    img = to_gray_float(image)
+    H, W = img.shape
+    resolved = resolve_backend(backend)
+    results: list[tuple[np.ndarray, str]] = []
+    np_entries: list[int] = []
+    for idx, (tpl_raw, mask) in enumerate(templates):
+        tpl = to_gray_float(tpl_raw)
+        if tpl.shape[0] > H or tpl.shape[1] > W:
+            raise MapError(f"template {tpl.shape} larger than image {img.shape}")
+        if resolved == "opencv" and mask is None:
+            results.append(ncc_map_opencv(img, tpl))
+        else:
+            results.append((np.empty((0, 0), np.float32), "numpy"))
+            np_entries.append(idx)
+    if not np_entries:
+        return results
+
+    max_h = max(to_gray_float(templates[i][0]).shape[0] for i in np_entries)
+    max_w = max(to_gray_float(templates[i][0]).shape[1] for i in np_entries)
+    shape = (H + max_h - 1, W + max_w - 1)
+    F_img = np.fft.rfft2(img, s=shape)
+    needs_sq = any(templates[i][1] is not None for i in np_entries)
+    F_img2 = np.fft.rfft2(img * img, s=shape) if needs_sq else None
+    int_img = _integral(img)
+    int_img2 = _integral(img * img) if not needs_sq else None
+
+    for idx in np_entries:
+        tpl = to_gray_float(templates[idx][0])
+        h, w = tpl.shape
+        area_all = float(h * w)
+        m = _prep_mask(templates[idx][1], tpl)
+        if m is None:
+            tm = tpl
+            s1 = _window_sums(int_img, h, w)
+            s2 = _window_sums(int_img2, h, w)
+            wsum = np.float32(area_all)
+            tsum = float(tpl.sum(dtype=np.float64))
+            tsum2 = float((tpl * tpl).sum(dtype=np.float64))
+            area = area_all
+        else:
+            tm = tpl * m
+            tsum = float(tm.sum(dtype=np.float64))
+            tsum2 = float((tpl * tpl * m).sum(dtype=np.float64))
+            area = float(m.sum(dtype=np.float64))
+            if area < 1:
+                raise MapError("mask selects no pixel")
+            F_mask = np.fft.rfft2(m, s=shape)
+            s1 = np.fft.irfft2(F_img * np.conj(F_mask), s=shape)[: H - h + 1, : W - w + 1]
+            s2 = np.fft.irfft2(F_img2 * np.conj(F_mask), s=shape)[: H - h + 1, : W - w + 1]
+            wsum = _window_sums(_integral(m), h, w)
+        F_tm = np.fft.rfft2(tm, s=shape)
+        num = np.fft.irfft2(F_img * np.conj(F_tm), s=shape)[: H - h + 1, : W - w + 1]
+        tvar = max(tsum2 - tsum * tsum / area, eps)
+        num = num.astype(np.float64, copy=False)
+        s1 = np.asarray(s1, dtype=np.float64)
+        s2 = np.asarray(s2, dtype=np.float64)
+        wsum = np.asarray(wsum, dtype=np.float64)
+        var = s2 - s1 * s1 / np.maximum(wsum, eps)
+        denom = np.sqrt(np.maximum(var, eps) * tvar) + eps
+        score = (num - s1 * tsum / np.maximum(wsum, eps)) / denom
+        score = np.where(var > eps * 10, score, 0.0)  # 常数窗口判 0，别让空白区虚高
+        results[idx] = (np.clip(score, -1.0, 1.0).astype(np.float32, copy=False), "numpy")
+    return results
 
 
 def peak(score: np.ndarray, min_distance: int = 0) -> tuple[float, tuple[int, int]]:

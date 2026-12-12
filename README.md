@@ -30,7 +30,7 @@
 | Spec | 需求、架构、接口契约、坐标、算法、采集、测试、实测门 | **v0.5 草案，待评审** |
 | M0 | 总线 + `leaflet-web` 适配器 | 总线已实现（HTTP/inproc），`leaflet-web` 未开始 |
 | M1 | 采集 + ROI 标定 + `dir` 回放 | **进行中**：`x11`/`dir`/`synthetic` 采集、profile、标定、`probe`/`status` 已可用 |
-| M2 | 定位（瓦片 NCC）+ 区域处理 | 未开始 |
+| M2 | 定位（瓦片 NCC）+ 区域处理 | **进行中**：瓦片端口、两级 FFT-NCC、`locate`、`genshin-x11` 源、`probe --locate` 已可跑；多层判别与真机验收待做 |
 | M3 | 总线与适配器通用化、长跑 | 未开始 |
 | M4 | 可用性收尾（悬浮层、自动 ROI、打包） | 未规划 |
 
@@ -73,7 +73,13 @@ make test        # 107 个用例；X11 用例自动起 Xvfb
 - `x11` 采集用 `XGetImage`；XShm 优化与无合成器场景留到 M2（见 `docs/capture.md` §4.1）
 - 定位算法未接入：`--source genshin-x11` 会明确报错；`/stream` 返回 501
 - `calibrate` 目前只做几何自检（ROI/掩膜/非纯色）；方向检测与锚点残差落 M2（gate G2/G1）
-- 只支持 `genshin-map` 一个 frame；region 表已能从真实站点生成（11 个图层），定位算法未接入
+- 只支持 `genshin-map` 一个 frame；region 表由真实站点生成（11 个图层）
+- 定位已接入：`run --source genshin-x11` 会先拼 z=−5 粗层画布（约 195 块瓦片，其中约 1/4 有内容），
+  再按需取精层窗口；`probe --locate` 可看每帧 conf/耗时
+- 真实瓦片验证（`GIPOS_NETWORK=1`）：3 个采样点 → 1 命中（误差 1.1 m）、2 判 ambiguous、**0 次错位**
+- 站点空白区是「平滑渐变占位图」，靠梯度门（`tex_min_grad`）拦；重复纹理靠「多候选验证 + 同分拒答」拦
+- 多层判别（地下/渊下宫/活动图）尚未接：M2 先用 `profile.region_default` 单层
+- 方向锁定检测已实现但**还没在真机上验证过**（需要游戏窗口）
 - 性能基线：采集 18 ms（真实窗口）、粗搜两级 26 ms、精搜带掩膜 36 ms、峰值 RSS ≤ 161 MB（`make bench`）
 
 ## 文档
@@ -140,6 +146,7 @@ fixtures/        synthetic 用例、replay 目录、瓦片快照
 
 | 版本 | 变更 |
 |---|---|
+| v0.6（M2 代码） | 瓦片端口、粗层画布/精层窗口、两级 FFT-NCC、`Locate` 引擎、`genshin-x11` 源、`probe --locate`、旋转检测；真实瓦片验证 0 错位 |
 | v0.5 | 待测项从「规范前置条件」改为「实现期实测门」：新增 `gates.md`（G1–G13，含判定点/判据/运行期退化/回填位置）；open-questions 每条挂判定点；新增 D19「数值以实测为准、运行时自检优先」；`/health.gates`；测试门未关闭时 `xfail` 单列 |
 | v0.1.0（代码） | M1 骨架：`core`（Position/配置/日志/PNG）、`capture`（x11/dir/synthetic）、`profile`（含完整性哈希）、`maps`（geo/regions 全量解析）、`bus`（inproc/http）、`adapters/cli`、`diag`（calibrate/probe/status）+ 107 个测试 |
 | v0.4 | q-2 定案「**多地图层最大可能支持**」：站点全部 `tiles`/`plugins` 条目自动入库、瓦片探测决定 `enabled`、重叠区按「分数 + 几何连续性」自动切换、停发降为最后兜底；新增 `/regions`、`RegionInfo`、D18；FR-14 升 P0、FR-23 扩为全量覆盖 |

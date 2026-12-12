@@ -68,6 +68,12 @@ class NccTest(unittest.TestCase):
         score = ncc_map_numpy(self.img, flat)
         self.assertTrue(np.isfinite(score).all())
 
+    def test_constant_window_scores_zero(self):
+        # 空白（全 0）区域没有信息量，不能因为分母趋零而变成 1.0
+        blank = np.zeros((120, 160), dtype=np.float32)
+        score = ncc_map_numpy(blank, self.tpl)
+        self.assertEqual(float(score.max()), 0.0)
+
     def test_scores_bounded(self):
         score = ncc_map_numpy(self.img, self.tpl)
         self.assertGreaterEqual(float(score.min()), -1.0)
