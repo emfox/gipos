@@ -73,7 +73,8 @@ make test        # 107 个用例；X11 用例自动起 Xvfb
 - `x11` 采集用 `XGetImage`；XShm 优化与无合成器场景留到 M2（见 `docs/capture.md` §4.1）
 - 定位算法未接入：`--source genshin-x11` 会明确报错；`/stream` 返回 501
 - `calibrate` 目前只做几何自检（ROI/掩膜/非纯色）；方向检测与锚点残差落 M2（gate G2/G1）
-- 只支持 `genshin-map` 一个 frame、`teyvat` 等 region 的**几何**已能解析，瓦片与匹配未接
+- 只支持 `genshin-map` 一个 frame；region 表已能从真实站点生成（11 个图层），定位算法未接入
+- 性能基线：采集 18 ms（真实窗口）、粗搜两级 26 ms、精搜带掩膜 36 ms、峰值 RSS ≤ 161 MB（`make bench`）
 
 ## 文档
 

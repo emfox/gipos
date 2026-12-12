@@ -263,6 +263,7 @@ class LocateCfg:
     publish_delta_m: float = 2.5
     publish_interval_s: float = 1.0
     mask_adaptive: bool = False
+    match_backend: str = "auto"  # auto | numpy | opencv
 
 
 @dataclass
@@ -382,6 +383,7 @@ _SCHEMA: dict[str, dict[str, _Spec]] = {
         "publish_delta_m": _Spec(2.5, _float(0.0, 1000.0)),
         "publish_interval_s": _Spec(1.0, _float(0.1, 60.0)),
         "mask_adaptive": _Spec(False, _bool()),
+        "match_backend": _Spec("auto", _str(("auto", "numpy", "opencv"))),
     },
 }
 

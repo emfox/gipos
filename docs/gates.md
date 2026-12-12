@@ -32,7 +32,7 @@
 | **G6** | q-5 层级范围 | 🟡 2026-12-12：twt702 实测 10–13 可用、404 表示空块；各 region 的 `zooms_ok` 已写入表 | 每 region 的 `zoom_range` 与探测一致 | 采样 3×3 探测；404 记空块标记 10 min；`z_coarse` 仍取 −4（本地降采样） | geo.md §2.4 / §3.3 | 否 |
 | **G7** | q-7 窗口类名 | ✅ 2026-12-12（M1，真实游戏窗口） | 默认正则能命中 | 实测 `WM_CLASS=steam_app_4064397919`、标题为空 → 默认正则改为 `(?i)(yuan.?shen\|genshin\|steam_app_)` | capture.md §3；interfaces.md §7.2 | ~~阻塞 M1~~ 已关闭 |
 | **G8** | q-8 Wayland 深度 | M1（尝试）/ M4（承诺） | 能取到整屏帧并裁 ROI | 支持矩阵降级为"仅整屏共享"；不做窗口级承诺 | requirements.md §5.1；capture.md §4.2 | 否 |
-| **G9** | q-9 numpy FFT 性能 | M2，500 帧回放基准 | 跟踪态 p95 ≤ 120 ms、重定位 ≤ 330 ms | 依次：降 `drift_check_s` → 降 `coarse_topk` → 降 fps → 引 OpenCV（D6 改） | localization.md §9 / D6 | 阻塞 NFR-1/NFR-4 |
+| **G9** | q-9 numpy FFT 性能 | ✅ 2026-12-12（本机 `make bench`） | 跟踪 ≤120 ms、重定位 ≤330 ms | 实测：z=−4 单层 262 ms（超标）→ 改两级（z=−6 9.6 ms + top-20 验证，合计 **26.3 ms**）；精层带掩膜 36.4 ms；峰值 RSS 161 MB。OpenCV 保留为可选后端 | localization.md §5/§9；`bench/ncc_bench.py` | ~~阻塞 NFR-1/4~~ 已关闭 |
 | **G10** | q-14/q-15 ROI 外推 | 🟡 2026-12-12：1440p 已实测（偏差 ≤1 px）；1080p/4K/21:9 待测 | 候选 ROI 与实测偏差 ≤ 4 px | 只改候选生成公式（默认仍要用户确认）；多屏混合 DPI 降级为"必须手选" | capture.md §5.2；requirements.md §5.2 | 否 |
 | **G11** | q-13 `base1` 用途 | M2，瓦片探测 + 内容比对 | base1 与 base0 同位置内容/偏移一致（则纯冗余）或明确差异 | 纯冗余 → 保持 `enabled:false`；有差异 → 启用并按 region 拆分，重跑 G1 | geo.md §2.2；regions.json | 否 |
 | **G12** | q-10 合规表述 | 发布前（非技术门） | README 有免责声明与"不做自动化"边界；引用协议原文 | 补文档，不动代码 | README「风险与合规」 | 阻塞发布 |
