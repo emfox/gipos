@@ -1,0 +1,26 @@
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "gipos"
+version = "0.1.0"
+description = "Genshin Impact Positioning — locate the player from the minimap and publish it"
+requires-python = ">=3.13"
+dependencies = ["numpy>=1.26"]
+
+[project.optional-dependencies]
+fast = ["opencv-python-headless>=4.9"]
+
+[project.scripts]
+gipos = "gipos.cli:main"
+
+[tool.setuptools.packages.find]
+where = ["src"]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "manual: needs a real game window",
+    "x11: needs an X server (Xvfb is fine)",
+]

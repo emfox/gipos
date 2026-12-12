@@ -1,0 +1,241 @@
+"""命令行入口。命令与退出码见 docs/interfaces.md §7.3 / §8。"""
+
+from __future__ import annotations
+
+import argparse
+import os
+import signal
+import sys
+import threading
+from pathlib import Path
+from typing import Any
+
+from .adapters.cli import CliAdapter
+from .bus.http import HttpBus
+from .bus.inproc import InprocBus
+from .core.config import Config, load_config
+from .core.errors import EXIT_OK, EXIT_USAGE, GiposError, UsageError
+from .core.events import EventLog
+from .profile.store import ProfileError, check_against, load_profile
+from .sources.manual import ManualSource
+from .sources.replay import ReplaySource
+
+VERSION = "0.1.0"
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog="gipos", description="Genshin Impact Positioning")
+    parser.add_argument("--version", action="version", version=f"gipos {VERSION}")
+    parser.add_argument("--config", default=None, help="config.toml path")
+    parser.add_argument("--log-level", default=None, choices=("debug", "info", "warn", "error"))
+    parser.add_argument("--json", action="store_true", help="machine readable output")
+
+    sub = parser.add_subparsers(dest="command")
+
+    run = sub.add_parser("run", help="run bus + source (default)")
+    run.add_argument("--source", default="manual", choices=("manual", "replay", "genshin-x11"))
+    run.add_argument("--replay-dir", default=None)
+    run.add_argument("--bind", default=None, help="override bus.http.bind")
+
+    cal = sub.add_parser("calibrate", help="produce a profile (ROI + mask + self-check)")
+    cal.add_argument("--out", default=None, help="profile output directory")
+    cal.add_argument("--provider", default="x11", choices=("x11", "dir"))
+    cal.add_argument("--rotation", default="unknown", choices=("fixed", "follow", "unknown"))
+    cal.add_argument("--window-mode", default="borderless", choices=("borderless", "windowed"))
+    cal.add_argument("--game-version", default="")
+    cal.add_argument("--roi", default=None, help="x,y,w,h override")
+
+    probe = sub.add_parser("probe", help="capture N frames and print a diagnosis")
+    probe.add_argument("--frames", type=int, default=10)
+    probe.add_argument("--provider", default="x11", choices=("x11", "dir", "synthetic"))
+    probe.add_argument("--profile", default=None, help="profile id or path")
+
+    status = sub.add_parser("status", help="print effective config and health")
+    status.add_argument("--regions", default=None, help="path to regions.json")
+
+    cli = sub.add_parser("cli", help="CLI display adapter (polls the bus)")
+    cli.add_argument("--url", default=None)
+    cli.add_argument("--interval", type=float, default=0.5)
+    cli.add_argument("--once", action="store_true")
+
+    return parser
+
+
+def _log_for(cfg: Config, args: argparse.Namespace) -> EventLog:
+    level = args.log_level or cfg.log.level
+    return EventLog(level=level, fmt="text")
+
+
+def _pick_profile(cfg: Config, profile_id: str | None, log: EventLog) -> Any:
+    base = Path(os.path.expanduser(cfg.profile.dir))
+    if profile_id:
+        path = Path(profile_id)
+        if not path.exists():
+            candidate = base / f"{profile_id}.json"
+            if not candidate.exists():
+                raise ProfileError(f"profile not found: {profile_id}")
+            path = candidate
+        return load_profile(path, log=log)
+    candidates = sorted(base.glob("*.json")) if base.is_dir() else []
+    if not candidates:
+        raise ProfileError(f"no profile in {base}; run `gipos calibrate` first")
+    if cfg.profile.active != "auto":
+        target = base / f"{cfg.profile.active}.json"
+        if not target.exists():
+            raise ProfileError(f"active profile not found: {target}")
+        return load_profile(target, log=log)
+    loaded = [load_profile(p, log=log) for p in candidates]
+    usable = [p for p in loaded if p.rotation_mode == "fixed" or p.self_check.get("passed")]
+    return (usable or loaded)[0]
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = build_parser()
+    args = parser.parse_args(argv)
+    if not args.command:
+        args.command = "run"
+        args.source = "manual"  # type: ignore[attr-defined]
+        args.replay_dir = None  # type: ignore[attr-defined]
+        args.bind = None  # type: ignore[attr-defined]
+    try:
+        cfg = load_config(args.config)
+        log = _log_for(cfg, args)
+        for warning in cfg.warnings:
+            log.emit("config.stale", mtime=warning)
+        return _dispatch(args, cfg, log)
+    except GiposError as exc:
+        print(f"gipos: {exc.code}: {exc.message}", file=sys.stderr)
+        for key, value in exc.detail.items():
+            print(f"  {key}: {value}", file=sys.stderr)
+        return exc.exit_code
+    except KeyboardInterrupt:
+        return EXIT_OK
+
+
+def _dispatch(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
+    if args.command == "calibrate":
+        from .diag.calibrate import format_summary, run_calibrate
+
+        roi = None
+        if args.roi:
+            try:
+                parts = [int(v) for v in args.roi.split(",")]
+            except ValueError as exc:
+                raise UsageError(f"--roi must be x,y,w,h: {exc}") from exc
+            if len(parts) != 4:
+                raise UsageError("--roi must be x,y,w,h")
+            roi = tuple(parts)  # type: ignore[assignment]
+        profile, path = run_calibrate(
+            cfg,
+            out_dir=args.out,
+            rotation=args.rotation,
+            game_version=args.game_version,
+            window_mode=args.window_mode,
+            log=log,
+            provider_name=args.provider,
+            roi_override=roi,
+        )
+        print(format_summary(profile, path, args.json))
+        if not profile.self_check.get("passed"):
+            return 3
+        return EXIT_OK
+
+    if args.command == "probe":
+        from .diag.probe import run_probe
+
+        profile = _pick_profile(cfg, args.profile, log)
+        summary = run_probe(cfg, profile, frames=args.frames, kind=args.provider, log=log, as_json=args.json)
+        return EXIT_OK if summary["verdict"].startswith("capture OK") else 4
+
+    if args.command == "status":
+        from .diag.status import collect_status, print_status
+
+        status = collect_status(cfg, region_table=args.regions)
+        print_status(status, args.json)
+        return EXIT_OK
+
+    if args.command == "cli":
+        url = args.url or f"http://{cfg.http.bind}"
+        adapter = CliAdapter(url=url, interval=args.interval)
+        stop = threading.Event()
+        signal.signal(signal.SIGINT, lambda *_: stop.set())
+        return adapter.run(stop=stop, once=args.once)
+
+    if args.command == "run":
+        return _run(args, cfg, log)
+
+    raise UsageError(f"unknown command: {args.command}")
+
+
+def _run(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
+    bind = args.bind or cfg.http.bind
+    source_lock = cfg.http.source_lock
+    if args.source == "replay":
+        source_lock = "replay"
+    elif args.source == "manual":
+        source_lock = "manual"
+
+    bus = InprocBus(source_lock=source_lock, max_subscribers=cfg.http.max_subscribers)
+    status_state: dict[str, Any] = {"source_state": "starting"}
+
+    def status_provider() -> dict[str, Any]:
+        return {
+            "source_state": status_state["source_state"],
+            "source": status_state.get("source"),
+            "known_frames": 1,
+            "map": {"ready": False, "cached": 0, "total": 0, "zoom": cfg.locate.z_coarse, "epoch": None},
+            "region": {"current": "teyvat", "candidates": ["teyvat"], "switches": 0},
+            "gates": {"G1": "pending", "G3": "pending"},
+        }
+
+    http = HttpBus(bus, bind=bind, max_body_bytes=cfg.http.max_body_bytes, status_provider=status_provider)
+    http.start()
+    print(f"gipos: bus listening on http://{bind}  (source={args.source})", file=sys.stderr, flush=True)
+    log.emit("source.state", **{"from": "init", "to": "starting"})
+
+    if args.source == "replay":
+        if not args.replay_dir:
+            raise UsageError("--source replay needs --replay-dir")
+        source: Any = ReplaySource(args.replay_dir, fps=cfg.dir.fps)
+    elif args.source == "manual":
+        source = ManualSource(
+            x=cfg.manual.x,
+            y=cfg.manual.y,
+            frame=cfg.manual.frame,
+            region=cfg.manual.region,
+            fps=cfg.manual.fps,
+        )
+    else:
+        http.stop()
+        raise UsageError("source genshin-x11 (localization) lands in M2; use --source manual|replay")
+
+    def publish(pos: Any) -> None:
+        result = bus.publish(pos)
+        if not result.accepted:
+            log.emit("bus.source_rejected", source=pos.source, active=bus.source_lock)
+        else:
+            log.emit("bus.publish", seq=pos.seq, delta_m=0.0, stale=pos.stale)
+
+    source.start(publish)
+    status_state.update({"source_state": "publishing", "source": source.name})
+
+    stop = threading.Event()
+
+    def _stop(*_: Any) -> None:
+        stop.set()
+
+    signal.signal(signal.SIGTERM, _stop)
+    signal.signal(signal.SIGINT, _stop)
+    try:
+        while not stop.is_set():
+            stop.wait(0.2)
+    finally:
+        log.emit("source.state", **{"from": status_state["source_state"], "to": "stopping"})
+        source.stop()
+        http.stop()
+        log.emit("source.state", **{"from": "stopping", "to": "stopped"})
+    return EXIT_OK
+
+
+if __name__ == "__main__":
+    sys.exit(main())

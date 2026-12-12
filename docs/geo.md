@@ -166,6 +166,9 @@ Genshin-Helper 的换算表注释也独立印证了这点：`lat = +X East, lng 
 探测在 `calibrate --geo` 与 `epoch` 变化时各跑一次，结果写进 `regions.json`；
 **不在运行期每帧探测**（那是网络抖动放大器）。
 
+补充（实现期发现）：站点里有些条目只有几何、没有 `code`（如 `提瓦特-base1`），无法取瓦片——
+这类条目**跳过不入表**并记一条 `map.region_probe skipped=<site_key>`，不报错、不阻断解析（q-13 继续跟踪）。
+
 ## 3. 画布像素与 frame 的换算
 
 ### 3.1 站点像素坐标

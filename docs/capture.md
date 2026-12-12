@@ -76,6 +76,7 @@ class Frame:
 ### 4.1 `capture/x11`
 
 - `XShmGetImage` 抓 ROI 矩形（回落到 `XGetImage`）
+  - 实现现状（M1）：用 `XGetImage`；1080p 的 218×218 ROI 实测远低于 5 ms 预算，XShm 推迟到 M2 再评估
 - 像素格式 `BGRX`/`BGRA` → 就地转 `RGB`（硬编码两种常见格式 + 启动时自检）
 - 帧间隔由 `fps` 控制，用单调钟 sleep 到下一个节拍；不累积漂移
 - 单帧预算：1080p ROI（218×218）p95 < 5 ms，4K ROI（≈436×436）p95 < 20 ms（以 profile 实测尺寸为准）
@@ -197,7 +198,7 @@ fixtures/<case>/
 | 匹配成功 | `confidence ≥ 0.7` | 检查 ROI 是否框住小地图、掩膜是否盖过头 |
 | 残差 | 与锚点 frame 坐标距离 ≤ 10 m | 检查 `epoch`、比例常数（geo.md §6.2） |
 | 方向锁定 | `rotation_mode == fixed` | "请到 设置→其他→小地图锁定 选『固定方向』" |
-| 掩膜覆盖 | `coverage ∈ [0.05, 0.5]` | ROI 太大/太小，或掩膜规则不对 |
+| 掩膜覆盖 | `coverage ∈ [0.05, 0.65]` | ROI 太大/太小，或掩膜规则不对（默认掩膜含任务环，约 0.57） |
 | 直径合理性 | `diameter_px ∈ [128, 768]` | 不是小地图的尺寸，可能框错区域 |
 
 任何一项不过 → `self_check.passed = false`，并打印**具体是哪一项、期望区间、实测值**。

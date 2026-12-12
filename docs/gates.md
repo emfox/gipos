@@ -25,7 +25,7 @@
 | 门 | 问题 | 判定点 | 判据 | 现场处置（不通过时） | 回填位置 | 阻塞 |
 |---|---|---|---|---|---|---|
 | **G1** | q-4 `k₀` 尺度 | M2，首次在已知锚点静止 30 s 后 | 留出锚点误差 ≤ 10 m；与 0.7489 偏差 ≤ 0.5% | 按 region 记修正系数 `k_scale`（写进 `regions.json`，不硬编码）；`verified.v1=false` 时 10 m 判据只作"局部" | geo.md §1.5 / §6.2；regions.json | 阻塞 M2 验收 |
-| **G2** | q-1 方向检测阈值 | M1 标定完成时；M2 首周运行 | 0° 分数 ≥ 0.6 且领先其它角度 ≥ 0.05 | 调 `rotation_margin`/角度步长；仍不可靠则默认 `rotation_check = assume_fixed` + 每 10 min 警告 | localization.md §3.2 / §10 | 否 |
+| **G2** | q-1 方向检测阈值 | M1：`calibrate` 只记录 `rotation_mode`；M2：定位接入后用角度扫描判定 | 0° 分数 ≥ 0.6 且领先其它角度 ≥ 0.05 | 调 `rotation_margin`/角度步长；仍不可靠则默认 `rotation_check = assume_fixed` + 每 10 min 警告 | localization.md §3.2 / §10 | 否 |
 | **G3** | q-3 span 实测 | M2，每个场景（野外/城区/地下/渊下宫/活动图）各 20 帧 | 该场景最优 span 的 NCC 显著高于其它候选（≥ 0.05） | 回填该 region 的 `span_candidates`（允许 180/240/480 等未列值） | localization.md §4.1；regions.json | 阻塞 M2 的"两档都命中"判据 |
 | **G4** | q-2 重叠可分性（V5） | M2 末，地表/地下各 20 帧 | 同层 NCC − 异层 NCC ≥ 0.10 | 收紧 `region_strong_margin`，主判据退化为几何连续性（§7.3 第 2 级）；仍不行则该区标记"仅连续性可用" | localization.md §7.3；geo.md §6.2 V5 | 否（有兜底） |
 | **G5** | q-6 `tilesOffset` 语义 | M1，`calibrate --geo` 首次运行 | 3 个瓦片边界地标误差 ≤ 1 px | 修正 geo.md §3.1 的瓦片→画布公式与生成器（**这是唯一允许改结构的门**，改完需重跑 G1） | geo.md §1.2 / §3.1 | 阻塞 M2 的坐标正确性 |

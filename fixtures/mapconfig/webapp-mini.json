@@ -1,0 +1,41 @@
+{
+  "webMap": {},
+  "tiles": {
+    "提瓦特-base0": {
+      "code": "twt702",
+      "name": "提瓦特",
+      "settings": { "center": [0, 1742] },
+      "center": [3568, 6969],
+      "size": [30370, 26624],
+      "tilesOffset": [-17408, -10240]
+    },
+    "提瓦特-base1": {
+      "extension": "png",
+      "center": [3568, 6286],
+      "size": [12288, 12288]
+    },
+    "金苹果-base0": {
+      "extension": "jpg",
+      "center": [3568, 6286],
+      "size": [8192, 8192],
+      "settings": { "center": [600, -2190], "zoom": -2 }
+    }
+  },
+  "plugins": {
+    "A:LY:CENGYAN_UG": {
+      "extend": "提瓦特-base0",
+      "name": "地下矿区",
+      "code": "cyjy",
+      "settings": { "center": [1800, -500], "zoom": -3 }
+    },
+    "A:NDKL:SY": {
+      "code": "moon2",
+      "size": [17408, 9216]
+    },
+    "A:APPLE:2_8": {
+      "extend": "金苹果-base0",
+      "name": "金苹果群岛",
+      "code": "qd1"
+    }
+  }
+}

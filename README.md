@@ -28,14 +28,52 @@
 | 阶段 | 内容 | 状态 |
 |---|---|---|
 | Spec | 需求、架构、接口契约、坐标、算法、采集、测试、实测门 | **v0.5 草案，待评审** |
-| M0 | 总线 + `leaflet-web` 适配器 | 未开始 |
-| M1 | 采集与 ROI 标定 | 未开始 |
+| M0 | 总线 + `leaflet-web` 适配器 | 总线已实现（HTTP/inproc），`leaflet-web` 未开始 |
+| M1 | 采集 + ROI 标定 + `dir` 回放 | **进行中**：`x11`/`dir`/`synthetic` 采集、profile、标定、`probe`/`status` 已可用 |
 | M2 | 定位（瓦片 NCC）+ 区域处理 | 未开始 |
 | M3 | 总线与适配器通用化、长跑 | 未开始 |
 | M4 | 可用性收尾（悬浮层、自动 ROI、打包） | 未规划 |
 
-本仓库当前**只放规范**，不含实现。规范里凡是未用真实数据确认的假设，都登记在 [open-questions.md](docs/open-questions.md)，
+规范里凡是未用真实数据确认的假设，都登记在 [open-questions.md](docs/open-questions.md)，
 并在 [gates.md](docs/gates.md) 里挂一个实测门：**实现期现场判定、判完回填规范**，不阻塞开工。
+
+## 快速开始（M1 现状）
+
+```bash
+# 依赖：Python ≥ 3.13 + numpy；不需要 root
+python3 -m pip install -e .            # 或直接 PYTHONPATH=src
+
+# 1) 标定（游戏窗口在跑时；先把 设置→其他→小地图锁定 设为「固定方向」）
+PYTHONPATH=src python3 -m gipos calibrate --rotation fixed
+
+# 2) 诊断：抓 10 帧，看耗时/尺寸/方差
+PYTHONPATH=src python3 -m gipos probe --frames 10
+
+# 3) 起总线 + 手动源（定位未接入前的联调路径）
+PYTHONPATH=src python3 -m gipos run --source manual
+
+# 4) 另一个终端：CLI 适配器
+PYTHONPATH=src python3 -m gipos cli --url http://127.0.0.1:8765
+
+# 5) 状态
+PYTHONPATH=src python3 -m gipos status
+```
+
+没有游戏也能跑的部分（回归、CI）：
+
+```bash
+make test        # 107 个用例；X11 用例自动起 Xvfb
+```
+
+`fixtures/` 里有裁剪过的站点配置与回放样例；`dir` 采集 + `manual`/`replay` 源可在无游戏、无网络下走通
+「采集 → 总线 → 适配器」全链路。
+
+## 已知限制（M1）
+
+- `x11` 采集用 `XGetImage`；XShm 优化与无合成器场景留到 M2（见 `docs/capture.md` §4.1）
+- 定位算法未接入：`--source genshin-x11` 会明确报错；`/stream` 返回 501
+- `calibrate` 目前只做几何自检（ROI/掩膜/非纯色）；方向检测与锚点残差落 M2（gate G2/G1）
+- 只支持 `genshin-map` 一个 frame、`teyvat` 等 region 的**几何**已能解析，瓦片与匹配未接
 
 ## 文档
 
@@ -102,6 +140,7 @@ fixtures/        synthetic 用例、replay 目录、瓦片快照
 | 版本 | 变更 |
 |---|---|
 | v0.5 | 待测项从「规范前置条件」改为「实现期实测门」：新增 `gates.md`（G1–G13，含判定点/判据/运行期退化/回填位置）；open-questions 每条挂判定点；新增 D19「数值以实测为准、运行时自检优先」；`/health.gates`；测试门未关闭时 `xfail` 单列 |
+| v0.1.0（代码） | M1 骨架：`core`（Position/配置/日志/PNG）、`capture`（x11/dir/synthetic）、`profile`（含完整性哈希）、`maps`（geo/regions 全量解析）、`bus`（inproc/http）、`adapters/cli`、`diag`（calibrate/probe/status）+ 107 个测试 |
 | v0.4 | q-2 定案「**多地图层最大可能支持**」：站点全部 `tiles`/`plugins` 条目自动入库、瓦片探测决定 `enabled`、重叠区按「分数 + 几何连续性」自动切换、停发降为最后兜底；新增 `/regions`、`RegionInfo`、D18；FR-14 升 P0、FR-23 扩为全量覆盖 |
 | v0.3 | 补 geo/localization/capture/testing/open-questions 五份文档；`region` 与 `frame` 分离；`origin` 字段与单源仲裁；`/geo` 端点；profile 完整性校验；按调研结论改写两处核心假设（方向锁定、双尺度档）；数值链统一到 `k₀ = 0.7489 m/px` |
 | v0.2 | 需求/架构/接口三份骨架 |
