@@ -122,3 +122,47 @@ class ProfileTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class UiMaskTest(unittest.TestCase):
+    """小地图 UI 掩膜：只挖箭头/图标/文字，保留整圆地图内容（真机反馈后的实现）。"""
+
+    def _frame(self):
+        import numpy as np
+
+        h = w = 120
+        img = np.zeros((h, w, 3), dtype=np.uint8)
+        img[:, :] = (150, 160, 120)          # 地图（米色）
+        img[52:68, 52:68] = (46, 209, 226)   # 中心箭头（亮青）
+        img[80:95, 80:95] = (20, 20, 20)     # 图标黑实体
+        img[20:26, 20:26] = (245, 245, 245)  # 白字
+        return img
+
+    def test_masks_arrow_icon_and_text(self):
+        from gipos.profile.mask import ui_mask
+
+        frame = self._frame()
+        valid = ui_mask(frame, radius=0.985, dilate_px=3)
+        self.assertFalse(valid[60, 60], "箭头必须被挖掉")
+        self.assertFalse(valid[87, 87], "图标黑实体必须被挖掉")
+        self.assertFalse(valid[23, 23], "白字必须被挖掉")
+        self.assertTrue(valid[30, 90], "普通地图内容必须保留")
+        self.assertTrue(valid[40, 40], "普通地图内容必须保留")
+
+    def test_keeps_teal_buildings(self):
+        """青色建筑（R≈104/G≈162/B≈167）不能被当成箭头挖掉。"""
+        import numpy as np
+
+        from gipos.profile.mask import ui_mask
+
+        frame = self._frame()
+        frame[35:50, 30:50] = (104, 162, 167)
+        valid = ui_mask(frame, radius=0.985, dilate_px=2)
+        self.assertTrue(bool(np.mean(valid[36:49, 31:49]) > 0.9), "青色建筑应保留")
+
+    def test_disk_boundary_excluded(self):
+        from gipos.profile.mask import ui_mask
+
+        frame = self._frame()
+        valid = ui_mask(frame, radius=0.985, dilate_px=1)
+        self.assertFalse(bool(valid[0, 0]), "圆外像素应无效")
