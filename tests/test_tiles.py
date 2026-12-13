@@ -30,7 +30,7 @@ def webp_bytes(size: int = 256) -> bytes:
     from PIL import Image
 
     image = np.zeros((size, size, 3), dtype=np.uint8)
-    image[:, :] = (200, 40, 40)
+    image[:, :] = (40, 120, 200)  # 非红：避免与"红色占位瓦片"检测冲突
     buf = io.BytesIO()
     Image.fromarray(image).save(buf, format="WEBP")
     return buf.getvalue()
