@@ -17,23 +17,29 @@ APP_SLICE = ROOT / "user.slice/user-1000.slice/user@1000.service/app.slice"
 CSV = Path("var/live-probe.csv")
 DETAIL = Path("var/cgroup-probe.log")
 INTERVAL = 3.0
-GAME_RE = re.compile(r"app-(?:steam|app4064397919).*\.scope$")
+GAME_RE = re.compile(r"app-.*(?:steam|4064397919).*\.(?:scope|slice)$")
 
 
 def find_game_scope() -> Path | None:
+    """游戏 cgroup 可能是 app.slice 下 1–3 层（.slice 内再套 .scope），递归找线程最多的那个。"""
     best, best_threads = None, 0
-    try:
-        for child in APP_SLICE.iterdir():
-            if not child.is_dir() or not GAME_RE.search(child.name):
-                continue
-            try:
-                n = len((child / "cgroup.threads").read_text().split())
-            except OSError:
-                continue
-            if n > best_threads:
-                best, best_threads = child, n
-    except OSError:
-        return None
+    stack = [(APP_SLICE, 0)]
+    while stack:
+        path, depth = stack.pop()
+        try:
+            kids = [c for c in path.iterdir() if c.is_dir()]
+        except OSError:
+            continue
+        for child in kids:
+            if GAME_RE.search(child.name):
+                try:
+                    n = len((child / "cgroup.threads").read_text().split())
+                except OSError:
+                    n = 0
+                if n > best_threads:
+                    best, best_threads = child, n
+            if depth < 3 and (child / "cpu.stat").exists():
+                stack.append((child, depth + 1))
     return best
 
 

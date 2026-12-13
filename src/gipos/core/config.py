@@ -268,6 +268,7 @@ class LocateCfg:
     rotation_margin: float = 0.05
     tex_min_std: float = 3.0
     tex_min_grad: float = 2.0
+    match_min_std: float = 2.0   # NCC 低纹理门：窗口/模板在掩膜内的灰度标准差下限
     publish_delta_m: float = 2.5
     publish_interval_s: float = 1.0
     mask_adaptive: bool = False

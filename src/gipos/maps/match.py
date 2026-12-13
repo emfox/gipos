@@ -101,6 +101,7 @@ def ncc_map_numpy(
     template: np.ndarray,
     mask: np.ndarray | None = None,
     eps: float = 1e-6,
+    min_std: float = 2.0,
 ) -> np.ndarray:
     """掩膜版 FFCNCC（Lewis 的快速归一化互相关），返回 float32 分数图。"""
     img = to_gray_float(image)
@@ -144,12 +145,19 @@ def ncc_map_numpy(
     s1 = s1.astype(np.float64, copy=False)
     s2 = s2.astype(np.float64, copy=False)
     wsum = np.asarray(wsum, dtype=np.float64)
-    var = s2 - s1 * s1 / np.maximum(wsum, eps)
+    wsum_safe = np.maximum(wsum, eps)
+    var = s2 - s1 * s1 / wsum_safe
     denom = np.sqrt(np.maximum(var, eps) * tvar) + eps
-    score = (num - s1 * tsum / np.maximum(wsum, eps)) / denom
-    # 常数窗口（全 0 的空白/海面）没有信息量：分母趋近 eps 会让分数虚高到 1.0，
-    # 必须显式判为 0，否则空白区会成为"最强匹配"。
-    score = np.where(var > eps * 10, score, 0.0)
+    score = (num - s1 * tsum / wsum_safe) / denom
+    # 低纹理门：**窗口和模板**都必须在掩膜内足够有纹理，否则 NCC 没有意义。
+    # 真实数据教训：网页地图在区域外返回纯色瓦片（std≈0.4），此时 var 只是噪声，
+    # 分母趋近 eps，噪声能把分数顶到 1.0 —— 造成"空白处完美命中"的假位置。
+    # 这条门比原来的绝对阈值（var > eps*10）严格得多，且同时约束模板侧。
+    min_var = float(min_std) ** 2
+    wvar = var / wsum_safe               # 窗口在掩膜内的方差
+    tvar_px = tvar / max(area, eps)      # 模板在掩膜内的方差
+    informative = (wvar > min_var) & (tvar_px > min_var)
+    score = np.where(informative, score, 0.0)
     return np.clip(score, -1.0, 1.0).astype(np.float32, copy=False)
 
 
@@ -169,6 +177,7 @@ def ncc_map(
     mask: np.ndarray | None = None,
     backend: str = "auto",
     eps: float = 1e-6,
+    min_std: float = 2.0,
 ) -> tuple[np.ndarray, str]:
     """统一入口：返回 (分数图, 实际后端)。
 
@@ -179,7 +188,7 @@ def ncc_map(
         resolved = "numpy"
     if resolved == "opencv":
         return ncc_map_opencv(image, template), "opencv"
-    return ncc_map_numpy(image, template, mask=mask, eps=eps), "numpy"
+    return ncc_map_numpy(image, template, mask=mask, eps=eps, min_std=min_std), "numpy"
 
 
 def _prep_mask(mask: np.ndarray | None, tpl: np.ndarray) -> np.ndarray | None:
@@ -196,6 +205,7 @@ def ncc_map_multi(
     templates: list[tuple[np.ndarray, np.ndarray | None]],
     backend: str = "auto",
     eps: float = 1e-6,
+    min_std: float = 2.0,
 ) -> list[tuple[np.ndarray, str]]:
     """一次图像 FFT 复用给多个模板（双尺度档粗搜就靠它）。
 
@@ -264,7 +274,11 @@ def ncc_map_multi(
         var = s2 - s1 * s1 / np.maximum(wsum, eps)
         denom = np.sqrt(np.maximum(var, eps) * tvar) + eps
         score = (num - s1 * tsum / np.maximum(wsum, eps)) / denom
-        score = np.where(var > eps * 10, score, 0.0)  # 常数窗口判 0，别让空白区虚高
+        # 与 ncc_map_numpy 相同的低纹理门：窗口与模板都要有纹理（详见该函数的注释）
+        min_var = float(min_std) ** 2
+        wvar = var / np.maximum(wsum, eps)
+        tvar_px = tvar / max(area, eps)
+        score = np.where((wvar > min_var) & (tvar_px > min_var), score, 0.0)
         results[idx] = (np.clip(score, -1.0, 1.0).astype(np.float32, copy=False), "numpy")
     return results
 

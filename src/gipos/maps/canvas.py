@@ -42,6 +42,7 @@ class CanvasImage:
     origin_px: tuple[float, float]  # image[0,0] 中心在 z 画布上的像素坐标
     tiles_total: int
     tiles_ok: int
+    tiles_blank: int = 0
 
     @property
     def shape(self) -> tuple[int, int]:
@@ -92,6 +93,7 @@ def build_canvas(
     valid = np.zeros((rows, cols), dtype=bool)
     ok = 0
     total = 0
+    blank = 0
     for ty in range(ty0, ty1 + 1):
         for tx in range(tx0, tx1 + 1):
             total += 1
@@ -102,6 +104,10 @@ def build_canvas(
                     log.emit("map.tile_missing", z=native_z, x=tx, y=ty, error=str(exc))
                 continue
             small = _downsample(_to_gray(tile), factor)
+            if small.size and float(small.std()) < 1.0:
+                # 纯色瓦片（区域外/占位图）：当作无效，别让它参与匹配（见 docs/localization.md）
+                blank += 1
+                continue
             r0 = (ty - ty0) * (TILE_SIZE // factor)
             c0 = (tx - tx0) * (TILE_SIZE // factor)
             image[r0 : r0 + small.shape[0], c0 : c0 + small.shape[1]] = small
@@ -111,7 +117,9 @@ def build_canvas(
         tx0 * (TILE_SIZE // factor) + 0.5,
         ty0 * (TILE_SIZE // factor) + 0.5,
     )
-    return CanvasImage(region.id, z, image, valid, origin, total, ok)
+    if blank and log is not None:
+        log.emit("map.tile_blank", z=z, count=blank)
+    return CanvasImage(region.id, z, image, valid, origin, total, ok, blank)
 
 
 def build_window(
@@ -137,7 +145,7 @@ def build_window(
     rows = (ty1 - ty0 + 1) * TILE_SIZE // factor
     image = np.zeros((rows, cols), dtype=np.float32)
     valid = np.zeros((rows, cols), dtype=bool)
-    ok = total = 0
+    ok = total = blank = 0
     for ty in range(ty0, ty1 + 1):
         for tx in range(tx0, tx1 + 1):
             total += 1
@@ -148,6 +156,10 @@ def build_window(
                     log.emit("map.tile_missing", z=native_z, x=tx, y=ty, error=str(exc))
                 continue
             small = _downsample(_to_gray(tile), factor)
+            if small.size and float(small.std()) < 1.0:
+                # 纯色瓦片（区域外/占位图）：当作无效，别让它参与匹配（见 docs/localization.md）
+                blank += 1
+                continue
             r0 = (ty - ty0) * (TILE_SIZE // factor)
             c0 = (tx - tx0) * (TILE_SIZE // factor)
             image[r0 : r0 + small.shape[0], c0 : c0 + small.shape[1]] = small
@@ -168,7 +180,9 @@ def build_window(
     image = image[row0 : row0 + side_z, col0 : col0 + side_z].copy()
     valid = valid[row0 : row0 + side_z, col0 : col0 + side_z].copy()
     origin = (origin[0] + col0, origin[1] + row0)
-    return CanvasImage(region.id, z, image, valid, origin, total, ok)
+    if blank and log is not None:
+        log.emit("map.tile_blank", z=z, count=blank)
+    return CanvasImage(region.id, z, image, valid, origin, total, ok, blank)
 
 
 def crop_window(canvas: CanvasImage, center_px: tuple[float, float], half: int) -> tuple[np.ndarray, np.ndarray, tuple[float, float]]:

@@ -26,6 +26,7 @@ EVENTS: dict[str, tuple[str, str]] = {
     "capture.portal_denied": ("error", ""),
     "capture.bad_frame": ("warn", "path"),
     "map.tile_missing": ("debug", "z, x, y"),
+    "map.tile_blank": ("debug", "z, count"),
     "map.cache_readonly": ("warn", "dir"),
     "map.warming": ("info", "missing, total"),
     "map.ready": ("info", "cached"),

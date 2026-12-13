@@ -43,6 +43,19 @@ def sniff_format(data: bytes) -> str:
     return "unknown"
 
 
+def is_placeholder_tile(image: np.ndarray) -> bool:
+    """识别站点返回的纯红占位瓦片（区域外/未绘制区域）。"""
+    arr = np.asarray(image)
+    if arr.ndim != 3 or arr.shape[2] < 3:
+        return False
+    h, w = arr.shape[:2]
+    patch = arr[max(0, h // 2 - 8) : h // 2 + 8, max(0, w // 2 - 8) : w // 2 + 8]
+    if patch.size == 0:
+        return False
+    c = patch.reshape(-1, 3).mean(axis=0)
+    return bool(c[0] > 180 and c[1] < 90 and c[2] < 90)
+
+
 def decode_image(data: bytes) -> np.ndarray:
     """解码成 HxWx3 uint8 RGB。"""
     kind = sniff_format(data)
@@ -310,6 +323,10 @@ class TileProvider:
             raise MapError(f"bad tile shape: {image.shape} {image.dtype}")
         if image.shape[0] > TILE_SIZE or image.shape[1] > TILE_SIZE:
             raise MapError(f"tile larger than {TILE_SIZE}: {image.shape}")
+        if is_placeholder_tile(image):
+            # 站点对"没有内容的格子"返回纯红占位图（HTTP 200，std≈120，能骗过空白检测）。
+            # 实测在蒙德城外一片红，拼进画布会让匹配全是噪声。
+            raise MapError("placeholder tile")
         return image
 
     def _remember(self, key: tuple[str, int, int, int], image: np.ndarray) -> None:

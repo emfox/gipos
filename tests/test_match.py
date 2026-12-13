@@ -6,6 +6,7 @@ from gipos.core.errors import MapError
 from gipos.maps.match import (
     describe_backends,
     ncc_map,
+    ncc_map_multi,
     ncc_map_numpy,
     opencv_available,
     peak,
@@ -126,3 +127,43 @@ class BackendTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LowTextureGateTest(unittest.TestCase):
+    """低纹理门：空白窗口/空白模板不得产生虚高分数（真实数据上踩过）。"""
+
+    def setUp(self):
+        rng = np.random.default_rng(0)
+        self.textured = rng.normal(128, 40, (120, 120)).astype(np.float32)
+        self.blank = np.full((120, 120), 200.0, np.float32)
+        self.tpl = self.textured[20:60, 20:60].copy()
+        self.mask = np.ones_like(self.tpl)
+
+    def test_blank_window_scores_zero(self):
+        score, _ = ncc_map(self.blank, self.tpl, mask=self.mask, backend="numpy")
+        self.assertEqual(float(score.max()), 0.0)
+
+    def test_near_constant_window_scores_zero(self):
+        rng = np.random.default_rng(1)
+        nearly = np.full((120, 120), 200.0, np.float32) + rng.normal(0, 0.4, (120, 120)).astype(np.float32)
+        score, _ = ncc_map(nearly, self.tpl, mask=self.mask, backend="numpy")
+        self.assertLess(float(score.max()), 0.2, "近乎纯色窗口不应产生高分")
+
+    def test_blank_template_scores_zero(self):
+        score, _ = ncc_map(self.textured, np.full((40, 40), 128.0, np.float32), mask=self.mask, backend="numpy")
+        self.assertEqual(float(score.max()), 0.0)
+
+    def test_real_match_still_high(self):
+        score, _ = ncc_map(self.textured, self.tpl, mask=self.mask, backend="numpy")
+        self.assertGreater(float(score.max()), 0.99)
+        v, (r, c) = peak(score)
+        self.assertEqual((r, c), (20, 20))
+
+    def test_multi_matches_single(self):
+        score_m, _ = ncc_map_multi(self.textured, [(self.tpl, self.mask)])[0]
+        score_s, _ = ncc_map(self.textured, self.tpl, mask=self.mask, backend="numpy")
+        self.assertTrue(np.allclose(score_m, score_s, atol=1e-3))
+
+    def test_multi_blank_image_scores_zero(self):
+        score_m, _ = ncc_map_multi(self.blank, [(self.tpl, self.mask)])[0]
+        self.assertEqual(float(score_m.max()), 0.0)

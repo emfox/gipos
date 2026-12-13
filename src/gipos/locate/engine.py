@@ -125,6 +125,7 @@ class Locator:
         self.cfg = cfg
         self.log = log
         self.backend = backend
+        self.min_std = float(getattr(cfg, "match_min_std", 2.0))
         self.mask = mask if mask is not None else self._geometric_mask()
         self.coarse: CanvasImage | None = None
         self._last: tuple[float, float, float] | None = None  # x, y, ts_mono
@@ -406,7 +407,7 @@ class Locator:
         for span in spans:
             px = template_px(span, self.cfg.z_sweep)
             templates.append((resize_for_match(gray, px, px), None))
-        scores = ncc_map_multi(canvas.image, templates, backend=self.backend)
+        scores = ncc_map_multi(canvas.image, templates, backend=self.backend, min_std=self.min_std)
         out: list[tuple[float, float, int, int]] = []
         for idx, ((score_map, _backend), span) in enumerate(zip(scores, spans)):
             tpl_shape = templates[idx][0].shape
@@ -444,7 +445,7 @@ class Locator:
             return None
         tpl = resize_for_match(gray, tpl_px, tpl_px)
         mask = resize_mask(self.mask, tpl_px, tpl_px)
-        score, _ = ncc_map(window.image, tpl, mask=mask, backend=self.backend)
+        score, _ = ncc_map(window.image, tpl, mask=mask, backend=self.backend, min_std=self.min_std)
         value, (r, c) = peak(score)
         peaks = top_k(score, k=2, min_distance=max(4, tpl_px // 2))
         margin = float(peaks[0][0] - peaks[1][0]) if len(peaks) > 1 else float(peaks[0][0])

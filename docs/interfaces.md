@@ -482,6 +482,7 @@ source_lock = "genshin-x11"        # 唯一允许写总线的 source；空字符
 | `capture.portal_denied` | error | — | Wayland 授权被拒 |
 | `capture.bad_frame` | warn | `path` | 回放坏图 |
 | `map.tile_missing` | debug | `z,x,y` | 瓦片未缓存/下载失败 |
+| `map.tile_blank` | debug | `z`, `count` | 纯色/占位瓦片，按无效处理（std < 1.0） |
 | `map.cache_readonly` | warn | `dir` | 缓存不可写（自动切只读） |
 | `map.cache_evicted` | info | `count`, `limit_mb` | 缓存超限，按 mtime 删旧瓦片 |
 | `map.warming` | info | `missing`, `total` | 粗层画布缺瓦片，正在预热 |
