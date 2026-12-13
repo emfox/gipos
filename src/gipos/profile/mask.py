@@ -304,3 +304,21 @@ def ui_mask_with_library(rgb: np.ndarray, *, radius: float = 0.985, dilate_px: i
     if arrow.any():
         valid &= ~_dilate(arrow, 1)
     return valid
+
+
+def _erode(mask: np.ndarray, px: int) -> np.ndarray:
+    m = np.asarray(mask, dtype=bool)
+    for _ in range(max(0, int(px))):
+        m = (
+            m
+            & np.pad(m[1:, :], ((0, 1), (0, 0)))
+            & np.pad(m[:-1, :], ((1, 0), (0, 0)))
+            & np.pad(m[:, 1:], ((0, 0), (0, 1)))
+            & np.pad(m[:, :-1], ((0, 0), (1, 0)))
+        )
+    return m
+
+
+def _close(mask: np.ndarray, px: int) -> np.ndarray:
+    """闭运算：先膨胀后腐蚀，封住图标内部与外部连通的开口（猫脸中心那种）。"""
+    return _erode(_dilate(mask, px), px)

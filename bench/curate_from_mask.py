@@ -40,7 +40,19 @@ def crop_pair(gray: np.ndarray, mask: np.ndarray, y0: int, y1: int, x0: int, x1:
     gh, gw = y1c - y0c, x1c - x0c
     g[:gh, :gw] = gray[y0c:y1c, x0c:x1c]
     m[:gh, :gw] = mask[y0c:y1c, x0c:x1c]
-    return g, (m > 0.4).astype(np.float32)
+    # 只填"窗口中心那个图标"内部的洞（猫脸中央的浅色等按颜色抓不到）；
+    # 不能整窗填洞，否则相邻图标之间的空隙会被连成一团
+    base = m > 0.4
+    out = base.copy()
+    # 对每个"图标尺寸"的连通块各自填洞（猫脸中心、背包的白色十字等按颜色抓不到）；
+    # 不整窗填洞，否则相邻图标之间的空隙会被连成一团（真机反馈）
+    for _a, y0b, y1b, x0b, x1b in M._components(base):
+        bh, bw = y1b - y0b + 1, x1b - x0b + 1
+        if bh > 42 or bw > 42:
+            continue
+        out[y0b : y1b + 1, x0b : x1b + 1] = M._fill_holes(base[y0b : y1b + 1, x0b : x1b + 1])
+    out = M._dilate(out, 1)
+    return g, out.astype(np.float32)
 
 
 def save(name: str, g: np.ndarray, m: np.ndarray) -> None:
