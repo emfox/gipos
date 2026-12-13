@@ -126,6 +126,28 @@ def _components(mask: np.ndarray) -> list[tuple[int, int, int, int, int]]:
     return out
 
 
+def _fill_holes(block: np.ndarray) -> np.ndarray:
+    """把一个连通块内部的"洞"填上，但**保持原有外形**（不做矩形化）。
+
+    图标/传送点的内部细节（传送点中间的蓝、图标里的灰）是因为按颜色抓不到才漏的，
+    它们四周被 UI 像素包围 → 用"从边框泛洪，没被泛到的非 UI 像素就是洞"来填。
+    """
+    b = np.asarray(block, dtype=bool)
+    h, w = b.shape
+    pad = np.pad(b, 1, constant_values=False)
+    outside = np.zeros_like(pad)
+    stack = [(0, 0)]
+    outside[0, 0] = True
+    while stack:
+        y, x = stack.pop()
+        for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+            if 0 <= ny < pad.shape[0] and 0 <= nx < pad.shape[1] and not pad[ny, nx] and not outside[ny, nx]:
+                outside[ny, nx] = True
+                stack.append((ny, nx))
+    holes = (~pad) & (~outside)
+    return b | holes[1:-1, 1:-1]
+
+
 def _clean_ui(ui: np.ndarray, *, min_speck: int = 25, icon_min: int = 35, icon_max: int = 90) -> np.ndarray:
     """清掉随机碎点，并把"图标类"连通块整块填成矩形。
 
@@ -141,11 +163,9 @@ def _clean_ui(ui: np.ndarray, *, min_speck: int = 25, icon_min: int = 35, icon_m
         # 随机碎点：又小又方（≤3×3 且面积 < 12）→ 丢弃（真机上顶部/底部会冒 1–3 个）
         if area < 12 and bh <= 3 and bw <= 3:
             continue
-        # 图标（含半透明白底的小碎片）：bbox 不大就直接整块吃掉，内部细节也一并覆盖
-        if bh <= icon_max and bw <= icon_max and area >= 20:
-            cleaned[y0 : y1 + 1, x0 : x1 + 1] = True
-        else:
-            cleaned[y0 : y1 + 1, x0 : x1 + 1] |= ui[y0 : y1 + 1, x0 : x1 + 1]
+        # 保留原轮廓，只补内部空洞（不要把图标变成方块——用户明确反馈过）
+        sub = ui[y0 : y1 + 1, x0 : x1 + 1]
+        cleaned[y0 : y1 + 1, x0 : x1 + 1] |= _fill_holes(sub)
     return cleaned
 
 
@@ -154,7 +174,7 @@ def ui_mask(
     *,
     radius: float = 0.82,
     dilate_px: int = 2,
-    compass: tuple[float, float, float, float] = (0.40, 0.56, 0.02, 0.17),
+    compass: tuple[float, float, float] = (0.475, 0.095, 0.070),
 ) -> np.ndarray:
     """小地图专用掩膜：整圆保留，只挖"真正的 UI"。
 
@@ -186,14 +206,9 @@ def ui_mask(
     # 所以必须同时要求 G/B 都很亮，否则会把青色建筑一起挖掉（真机反馈）。
     cyan_arrow = (r_ch <= 90) & (g_ch >= 172) & (b_ch >= 172)
     red_marker = (r_ch >= 150) & (r_ch - g_ch >= 80) & (r_ch - b_ch >= 60)
-    # 指北针 "N" 是灰字（~200），既不是白也不黑，按位置小盒挖掉（小地图固定北向上）
-    cy0, cy1, cx0, cx1 = (
-        int(compass[2] * h), int(compass[3] * h),
-        int(compass[0] * w), int(compass[1] * w),
-    )
-    compass_box = np.zeros_like(valid)
-    compass_box[cy0:cy1, cx0:cx1] = True
+    # 指北针 "N" 是灰字（~200），既不是白也不黑：按位置挖一个小圆（小地图固定北向上）
+    compass_disk = ((xx - compass[0] * w) ** 2 + (yy - compass[1] * h) ** 2) <= (compass[2] * min(h, w)) ** 2
 
-    ui = near_white | near_black | cyan_arrow | red_marker | compass_box
+    ui = near_white | near_black | cyan_arrow | red_marker | compass_disk
     ui = _clean_ui(ui)
     return valid & ~_dilate(ui, dilate_px)
