@@ -169,20 +169,13 @@ def _clean_ui(ui: np.ndarray, *, min_speck: int = 25, icon_min: int = 35, icon_m
     return cleaned
 
 
-def ui_mask(
-    rgb: np.ndarray,
-    *,
-    radius: float = 0.82,
-    dilate_px: int = 2,
-    compass: tuple[float, float, float] = (0.475, 0.095, 0.070),
-) -> np.ndarray:
-    """小地图专用掩膜：整圆保留，只挖"真正的 UI"。
+def ui_mask(rgb: np.ndarray, *, radius: float = 0.985, dilate_px: int = 3) -> np.ndarray:
+    """小地图专用掩膜（第二版，真机确认"大方向正确"的那版）。
 
-    与旧实现的区别（真机反馈）：
-    - 中心只挖**蓝色三角形玩家箭头**（按颜色），不用大圆
-    - 图标是"白框 + 黑实体"：按近黑 / 近白 / 高饱和检测后再膨胀，整块吃掉
-    - 圆外 0.82R 以外是"渐隐圈"：小地图边缘半透明，露出的是 3D 场景（实测亮度 142→106→73→61），
-      不是地图内容，必须排除。实测 radius=0.80 时 conf **0.871**，放整圆只有 0.56。
+    - 整圆保留，不在 0.85R 处挖环
+    - 中心只挖**蓝色三角形玩家箭头**（按颜色，不用大圆）
+    - 图标按"近黑 / 近白 / 高饱和"检测后膨胀，描边一起吃掉
+    - 不做矩形化、不做填洞（那两版用户否决）
 
     返回 bool：True = 有效（参与匹配）。
     """
@@ -200,15 +193,10 @@ def ui_mask(
     mn = arr.min(axis=2)
     sat = mx - mn
 
-    near_white = (mx >= 235) & (sat <= 25)          # 白框、文字、N 指北针
+    near_white = (mx >= 235) & (sat <= 25)          # 白框、白字、指北针
     near_black = mx <= 50                            # 图标黑实体、描边
-    # 玩家箭头是"很亮的青色三角"：R≈46/G≈209/B≈226；青色建筑 R≈104/G≈162/B≈167，
-    # 所以必须同时要求 G/B 都很亮，否则会把青色建筑一起挖掉（真机反馈）。
+    # 箭头是亮青色三角（R≈46/G≈209/B≈226）；青色建筑 R≈104/G≈162/B≈167，不会误伤
     cyan_arrow = (r_ch <= 90) & (g_ch >= 172) & (b_ch >= 172)
     red_marker = (r_ch >= 150) & (r_ch - g_ch >= 80) & (r_ch - b_ch >= 60)
-    # 指北针 "N" 是灰字（~200），既不是白也不黑：按位置挖一个小圆（小地图固定北向上）
-    compass_disk = ((xx - compass[0] * w) ** 2 + (yy - compass[1] * h) ** 2) <= (compass[2] * min(h, w)) ** 2
-
-    ui = near_white | near_black | cyan_arrow | red_marker | compass_disk
-    ui = _clean_ui(ui)
+    ui = near_white | near_black | cyan_arrow | red_marker
     return valid & ~_dilate(ui, dilate_px)

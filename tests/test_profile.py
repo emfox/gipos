@@ -169,7 +169,7 @@ class UiMaskTest(unittest.TestCase):
 
 
 class UiMaskCleanTest(unittest.TestCase):
-    """碎点与图标整块覆盖（真机反馈）。"""
+    """第二版语义：整圆保留、按颜色挖 UI、不做矩形化/填洞。"""
 
     def _frame(self):
         import numpy as np
@@ -178,22 +178,18 @@ class UiMaskCleanTest(unittest.TestCase):
         img[:, :] = (150, 160, 120)
         return img
 
-    def test_single_pixel_speck_is_dropped(self):
+    def test_arrow_is_masked(self):
         from gipos.profile.mask import ui_mask
 
         frame = self._frame()
-        frame[20, 30] = (250, 250, 250)  # 单个近白像素（真机上会随机出现）
-        valid = ui_mask(frame, radius=0.985, dilate_px=2)
-        self.assertTrue(bool(valid[20, 30]), "单个碎点不应被挖掉")
+        frame[52:68, 52:68] = (46, 209, 226)
+        valid = ui_mask(frame)
+        self.assertFalse(bool(valid[60, 60]))
 
-    def test_icon_block_is_fully_covered(self):
-        import numpy as np
-
+    def test_map_content_is_kept(self):
         from gipos.profile.mask import ui_mask
 
         frame = self._frame()
-        frame[60:75, 60:75] = (20, 20, 20)     # 图标黑实体
-        frame[60, 60:75] = (250, 250, 250)     # 图标白边
-        frame[67, 67] = (150, 150, 150)        # 图标内部的灰像素（按颜色抓不到）
-        valid = ui_mask(frame, radius=0.985, dilate_px=1)
-        self.assertFalse(bool(valid[67, 67]), "图标内部细节应被整块覆盖")
+        valid = ui_mask(frame)
+        self.assertTrue(bool(valid[40, 40]))
+        self.assertTrue(bool(valid[90, 30]))
