@@ -423,3 +423,47 @@ def wiki_icon_masks(rgb: np.ndarray, *, min_conf: float = 0.72, heights: tuple[i
             hits.append((best[0], best[1], best[2], best[3], name))
     hits.sort(reverse=True)
     return hits
+
+
+def pin_icon_mask(rgb: np.ndarray, *, scale: float = 1.0, dilate_px: int = 1) -> np.ndarray:
+    """检测小地图上"白色长菱形底座"的 POI 图标，用 wiki 传送点的 alpha 盖掉整个图标。
+
+    真机观察：商店/餐厅/猫脸/星星等图标都画在同一个水滴形白底座上（和传送点同一底座），
+    所以不需要逐个认图标——只要找到白底座，就用同一个精确 alpha 盖住（含内部图形）。
+    """
+    from pathlib import Path
+
+    from PIL import Image
+
+    from ..locate.engine import resize_for_match
+
+    arr = np.asarray(rgb, dtype=np.int16)
+    h, w = arr.shape[:2]
+    mx = arr.max(axis=2)
+    sat = mx - arr.min(axis=2)
+    white = (mx >= 225) & (sat <= 40)
+    bh_min, bh_max = int(22 * scale), int(48 * scale)
+    bw_min, bw_max = int(16 * scale), int(42 * scale)
+
+    root = Path(__file__).resolve().parents[3] / "assets" / "wiki-icons" / "waypoint.png"
+    out = np.zeros((h, w), dtype=bool)
+    if not root.exists():
+        return out
+    a = np.asarray(Image.open(root).convert("RGBA"))
+    alpha = a[:, :, 3] > 40
+    ys, xs = np.where(alpha)
+    pin = alpha[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]
+
+    for area, y0, y1, x0, x1 in _components(white):
+        bh, bw = y1 - y0 + 1, x1 - x0 + 1
+        if not (bh_min <= bh <= bh_max and bw_min <= bw <= bw_max):
+            continue
+        if not (0.55 <= bw / float(bh) <= 0.95):
+            continue
+        if area < int(250 * scale * scale):
+            continue
+        stamp = resize_for_match(pin.astype(np.float32), bh, bw) > 0.5
+        oy = max(0, min(h - bh, y0))
+        ox = max(0, min(w - bw, x0))
+        out[oy : oy + bh, ox : ox + bw] |= stamp[: min(bh, h - oy), : min(bw, w - ox)]
+    return _dilate(out, dilate_px) if out.any() else out
