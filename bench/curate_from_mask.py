@@ -26,11 +26,20 @@ PAD = 2
 
 
 def crop_pair(gray: np.ndarray, mask: np.ndarray, y0: int, y1: int, x0: int, x1: int):
+    """以连通块中心裁 **固定 SIZE×SIZE、不缩放** —— 保持图标原始像素尺寸。
+
+    之前缩放到 48×48 会把 30 px 的图标拉大，匹配时对不上（实测最高只有 0.62）。
+    """
     h, w = gray.shape
-    y0, y1 = max(0, y0 - PAD), min(h, y1 + PAD + 1)
-    x0, x1 = max(0, x0 - PAD), min(w, x1 + PAD + 1)
-    g = E.resize_for_match(gray[y0:y1, x0:x1].astype(np.float32), SIZE, SIZE)
-    m = E.resize_for_match(mask[y0:y1, x0:x1].astype(np.float32), SIZE, SIZE)
+    cy, cx = (y0 + y1) // 2, (x0 + x1) // 2
+    r = SIZE // 2
+    y0c, y1c = max(0, cy - r), min(h, cy - r + SIZE)
+    x0c, x1c = max(0, cx - r), min(w, cx - r + SIZE)
+    g = np.zeros((SIZE, SIZE), np.float32)
+    m = np.zeros((SIZE, SIZE), np.float32)
+    gh, gw = y1c - y0c, x1c - x0c
+    g[:gh, :gw] = gray[y0c:y1c, x0c:x1c]
+    m[:gh, :gw] = mask[y0c:y1c, x0c:x1c]
     return g, (m > 0.4).astype(np.float32)
 
 

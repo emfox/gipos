@@ -1,22 +1,10 @@
 {
   "size": 48,
   "templates": [
-    "arrow_r000",
-    "arrow_r030",
-    "arrow_r060",
-    "arrow_r090",
-    "arrow_r120",
-    "arrow_r150",
-    "arrow_r180",
-    "arrow_r210",
-    "arrow_r240",
-    "arrow_r270",
-    "arrow_r300",
-    "arrow_r330",
-    "icon_cat",
-    "icon_star",
     "tpl_00",
     "tpl_01",
-    "tpl_02"
+    "tpl_02",
+    "tpl_03",
+    "tpl_04"
   ]
 }

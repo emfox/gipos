@@ -193,3 +193,39 @@ class UiMaskCleanTest(unittest.TestCase):
         valid = ui_mask(frame)
         self.assertTrue(bool(valid[40, 40]))
         self.assertTrue(bool(valid[90, 30]))
+
+
+class ArrowMaskTest(unittest.TestCase):
+    """箭头：从圆心区域生长（位置固定、颜色固定、角度可变）。"""
+
+    def _frame(self, arrow=True):
+        import numpy as np
+
+        img = np.zeros((120, 120, 3), np.uint8)
+        img[:, :] = (150, 160, 120)
+        if arrow:
+            img[50:70, 50:70] = (0, 207, 255)
+        return img
+
+    def test_grows_arrow_from_center(self):
+        from gipos.profile.mask import arrow_mask
+
+        m = arrow_mask(self._frame())
+        self.assertTrue(bool(m[60, 60]), "圆心必须在掩膜内")
+        self.assertGreater(int(m.sum()), 200, "应覆盖整块箭头")
+        self.assertFalse(bool(m[10, 10]), "远处不应被误挖")
+
+    def test_empty_when_center_not_cyan(self):
+        from gipos.profile.mask import arrow_mask
+
+        self.assertEqual(int(arrow_mask(self._frame(arrow=False)).sum()), 0)
+
+    def test_teal_building_not_grown(self):
+        import numpy as np
+
+        from gipos.profile.mask import arrow_mask
+
+        f = self._frame()
+        f[20:40, 20:40] = (104, 162, 167)   # 青色建筑
+        m = arrow_mask(f)
+        self.assertFalse(bool(m[30, 30]), "青色建筑不能被当成箭头")

@@ -200,3 +200,107 @@ def ui_mask(rgb: np.ndarray, *, radius: float = 0.985, dilate_px: int = 3) -> np
     red_marker = (r_ch >= 150) & (r_ch - g_ch >= 80) & (r_ch - b_ch >= 60)
     ui = near_white | near_black | cyan_arrow | red_marker
     return valid & ~_dilate(ui, dilate_px)
+
+
+def arrow_mask(rgb: np.ndarray, *, tolerance: int = 90, center_offset: int = 0) -> np.ndarray:
+    """从**圆心**做区域生长抓玩家箭头（位置固定、颜色固定，只是角度不同）。
+
+    实测：中心颜色约 (0,207,255)；青色建筑 (104,162,167) 会被 R≤75 排掉，
+    传送点内芯深蓝 (60,120,200) 会被 G≥170 排掉。生长结果就是箭头形状本身。
+    """
+    arr = np.asarray(rgb, dtype=np.int16)
+    h, w = arr.shape[:2]
+    cy, cx = h // 2 + center_offset, w // 2
+    ref = arr[cy, cx].astype(np.int32)
+
+    def similar(p: np.ndarray) -> bool:
+        return int(np.abs(p - ref).sum()) < tolerance and p[0] <= 75 and p[1] >= 170 and p[2] >= 190
+
+    seen = np.zeros((h, w), dtype=bool)
+    out = np.zeros((h, w), dtype=bool)
+    if not similar(arr[cy, cx]):
+        return out
+    stack = [(cy, cx)]
+    seen[cy, cx] = True
+    while stack:
+        y, x = stack.pop()
+        out[y, x] = True
+        for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+            if 0 <= ny < h and 0 <= nx < w and not seen[ny, nx] and similar(arr[ny, nx]):
+                seen[ny, nx] = True
+                stack.append((ny, nx))
+    if not out.any():
+        return out
+    # 箭头左半部分是高光（近白），颜色生长会停在边界：在生长结果的 bbox 内，
+    # 把紧邻生长区的亮像素也并进来（只在这个小框里，不会吃到道路）
+    ys, xs = np.where(out)
+    y0, y1 = max(0, ys.min() - 2), min(h, ys.max() + 3)
+    x0, x1 = max(0, xs.min() - 2), min(w, xs.max() + 3)
+    bright = (arr.max(axis=2) >= 215)
+    grown = _dilate(out, 2)
+    return grown & bright | out
+
+
+def _load_icon_library():
+    """读 assets/ui-icons 的图标模板（灰度 48x48 + 形状掩膜）。"""
+    import json
+    from pathlib import Path
+
+    from ..maps.tiles import decode_image
+
+    root = Path(__file__).resolve().parents[3] / "assets" / "ui-icons"
+    manifest = root / "library.json"
+    if not manifest.exists():
+        return []
+    names = json.loads(manifest.read_text(encoding="utf-8")).get("templates", [])
+    lib = []
+    for nm in names:
+        g = root / f"{nm}.png"
+        m = root / f"{nm}.mask.png"
+        if not g.exists():
+            continue
+        gray = decode_image(g.read_bytes())[:, :, 0].astype(np.float32)
+        mask = decode_image(m.read_bytes())[:, :, 0] > 127 if m.exists() else np.ones(gray.shape, bool)
+        lib.append((nm, gray, mask))
+    return lib
+
+
+def match_icons(gray: np.ndarray, lib, *, threshold: float = 0.90, nms_px: int = 20):
+    """形状 NCC 找图标，返回 [(conf, row, col, name, template_mask)]。"""
+    from ..maps.match import ncc_map, peak
+
+    hits = []
+    for nm, tpl, tm in lib:
+        if tpl.shape[0] > gray.shape[0] or tpl.shape[1] > gray.shape[1]:
+            continue
+        score, _ = ncc_map(gray, tpl, mask=tm.astype(np.float32), min_std=1.0)
+        value, (r, c) = peak(score)
+        if value >= threshold:
+            hits.append((float(value), int(r), int(c), nm, tm))
+    hits.sort(reverse=True)
+    kept = []
+    for item in hits:
+        _v, r, c, _nm, _tm = item
+        if any(abs(r - r2) < nms_px and abs(c - c2) < nms_px for _v2, r2, c2, _n2, _t2 in kept):
+            continue
+        kept.append(item)
+    return kept
+
+
+def ui_mask_with_library(rgb: np.ndarray, *, radius: float = 0.985, dilate_px: int = 2):
+    """颜色规则（第二版） + 箭头区域生长 + 图标模板替换。返回 bool（True=有效）。"""
+    gray = rgb[:, :, 0] * 0.299 + rgb[:, :, 1] * 0.587 + rgb[:, :, 2] * 0.114
+    valid = ui_mask(rgb, radius=radius, dilate_px=dilate_px)
+    lib = _load_icon_library()
+    hits = match_icons(gray, lib) if lib else []
+    h, w = valid.shape
+    for _v, r, c, _nm, tm in hits:
+        y0, x0 = r, c
+        y1, x1 = min(h, y0 + tm.shape[0]), min(w, x0 + tm.shape[1])
+        patch = tm[: y1 - y0, : x1 - x0]
+        valid[y0:y1, x0:x1] = ~patch
+    # 箭头最后处理：图标模板的窗口可能覆盖到箭头，不能让它把箭头重新"变回有效"
+    arrow = arrow_mask(rgb)
+    if arrow.any():
+        valid &= ~_dilate(arrow, 1)
+    return valid
