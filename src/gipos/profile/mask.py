@@ -322,3 +322,104 @@ def _erode(mask: np.ndarray, px: int) -> np.ndarray:
 def _close(mask: np.ndarray, px: int) -> np.ndarray:
     """闭运算：先膨胀后腐蚀，封住图标内部与外部连通的开口（猫脸中心那种）。"""
     return _erode(_dilate(mask, px), px)
+
+
+def _load_wiki_icons():
+    """读 assets/wiki-icons 的原始图标（带 alpha）：形状精确，用 alpha 当掩膜。"""
+    from pathlib import Path
+
+    from PIL import Image
+
+    root = Path(__file__).resolve().parents[3] / "assets" / "wiki-icons"
+    out = []
+    if not root.exists():
+        return out
+    for p in sorted(root.glob("*.png")):
+        try:
+            a = np.asarray(Image.open(p).convert("RGBA"))
+        except Exception:
+            continue
+        alpha = a[:, :, 3] > 40
+        ys, xs = np.where(alpha)
+        if len(ys) < 40:
+            continue
+        g = (a[:, :, :3].astype(np.float32) @ np.array([0.299, 0.587, 0.114])).astype(np.float32)
+        out.append((p.stem, g[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1], alpha[ys.min() : ys.max() + 1, xs.min() : xs.max() + 1]))
+    return out
+
+
+def wiki_icon_masks_local(
+    rgb: np.ndarray, *, min_conf: float = 0.72, pad: int = 24
+):
+    """只在"疑似图标块"附近用 wiki 原版图标匹配（先按块高度定尺度，再在局部窗口内找）。
+
+    全球多尺度搜索要 1.9 秒（4 图标 × 21 尺度 × 291²），实时用不起；
+    局部搜索通常 <50 ms，因为模板只有几十像素、窗口也小。
+    """
+    from ..locate.engine import resize_for_match
+    from ..maps.match import ncc_map, peak
+
+    gray = rgb[:, :, 0] * 0.299 + rgb[:, :, 1] * 0.587 + rgb[:, :, 2] * 0.114
+    ui = (~ui_mask(rgb)).astype(np.float32)
+    lib = _load_wiki_icons()
+    hits = []
+    for area, y0, y1, x0, x1 in _components(ui > 0):
+        bh, bw = y1 - y0 + 1, x1 - x0 + 1
+        if area < 60 or not (10 <= bh <= 60 and 10 <= bw <= 60):
+            continue
+        wy0 = max(0, y0 - pad)
+        wx0 = max(0, x0 - pad)
+        wy1 = min(gray.shape[0], y1 + pad)
+        wx1 = min(gray.shape[1], x1 + pad)
+        win = gray[wy0:wy1, wx0:wx1]
+        for name, g, alpha in lib:
+            best = None
+            for h in (bh, bh + 4, bh + 8, bh + 12):
+                if h < 12:
+                    continue
+                w = max(6, int(round(g.shape[1] * h / g.shape[0])))
+                if h > win.shape[0] or w > win.shape[1]:
+                    continue
+                tg = resize_for_match(g, h, w)
+                ta = resize_for_match(alpha.astype(np.float32), h, w) > 0.5
+                if int(ta.sum()) < 25:
+                    continue
+                score, _ = ncc_map(win, tg, mask=ta.astype(np.float32), min_std=1.0)
+                value, (r, c) = peak(score)
+                if best is None or value > best[0]:
+                    best = (float(value), wy0 + r, wx0 + c, ta.copy(), h)
+            if best and best[0] >= min_conf:
+                hits.append((best[0], best[1], best[2], best[3], name))
+    hits.sort(reverse=True)
+    return hits
+
+
+def wiki_icon_masks(rgb: np.ndarray, *, min_conf: float = 0.72, heights: tuple[int, ...] = tuple(range(20, 62, 2))):
+    """用 wiki 原版图标（神像/传送点/浪船/梦之树）做多尺度匹配，返回 [(conf, r, c, mask, name)]。
+
+    实测：按正确比例（传送点高约 38px）匹配真机小地图可得 conf≈0.78；形状缩放是可靠的，
+    早先失败只是扫描比例过粗。
+    """
+    from ..locate.engine import resize_for_match
+    from ..maps.match import ncc_map, peak
+
+    gray = rgb[:, :, 0] * 0.299 + rgb[:, :, 1] * 0.587 + rgb[:, :, 2] * 0.114
+    hits = []
+    for name, g, alpha in _load_wiki_icons():
+        best = None
+        for h in heights:
+            w = max(6, int(round(g.shape[1] * h / g.shape[0])))
+            if h > gray.shape[0] or w > gray.shape[1]:
+                continue
+            tg = resize_for_match(g, h, w)
+            ta = resize_for_match(alpha.astype(np.float32), h, w) > 0.5
+            if int(ta.sum()) < 30:
+                continue
+            score, _ = ncc_map(gray, tg, mask=ta.astype(np.float32), min_std=1.0)
+            value, (r, c) = peak(score)
+            if best is None or value > best[0]:
+                best = (float(value), r, c, ta.copy(), h, w)
+        if best and best[0] >= min_conf:
+            hits.append((best[0], best[1], best[2], best[3], name))
+    hits.sort(reverse=True)
+    return hits

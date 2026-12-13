@@ -23,8 +23,19 @@ RULES = {"tpl_02": "bright", "tpl_03": "bright", "compass_n": "gray"}
 MIN_AREA = 60
 
 
+def build_pair(g: np.ndarray) -> np.ndarray:
+    """一对图标（刀叉+猫脸）用"闭运算 3 → 填洞 → 腐蚀 2"缝成整体，保证内部无洞。"""
+    closed = M._close(g <= 90, 3)
+    filled = np.zeros_like(closed)
+    for _a, y0, y1, x0, x1 in M._components(closed):
+        filled[y0 : y1 + 1, x0 : x1 + 1] |= M._fill_holes(closed[y0 : y1 + 1, x0 : x1 + 1])
+    return M._dilate(M._erode(filled, 2), 1)
+
+
 def build(nm: str) -> np.ndarray:
     g = decode_image((LIB / f"{nm}.png").read_bytes())[:, :, 0].astype(np.float32)
+    if nm == "tpl_00":
+        return build_pair(g)
     kind = RULES.get(nm, "outline")
     if kind == "outline":
         base = g <= 90
@@ -36,12 +47,10 @@ def build(nm: str) -> np.ndarray:
     comps = M._components(base)
     if not comps:
         return base
-    cyy = cxx = 23.5
-    _a, y0, y1, x0, x1 = min(
-        comps, key=lambda c: ((c[1] + c[2]) / 2 - cyy) ** 2 + ((c[3] + c[4]) / 2 - cxx) ** 2
-    )
+    # 每个块各自填洞：像"刀叉+猫脸"这种一对图标的模板，两块都要补齐（猫脸中心）
     out = np.zeros_like(base)
-    out[y0 : y1 + 1, x0 : x1 + 1] = M._fill_holes(base[y0 : y1 + 1, x0 : x1 + 1])
+    for _a, y0, y1, x0, x1 in comps:
+        out[y0 : y1 + 1, x0 : x1 + 1] |= M._fill_holes(base[y0 : y1 + 1, x0 : x1 + 1])
     # 去掉碎块
     keep = np.zeros_like(out)
     for area, ay0, ay1, ax0, ax1 in M._components(out):

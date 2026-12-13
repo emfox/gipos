@@ -1,10 +1,10 @@
 {
   "size": 48,
   "templates": [
+    "compass_n",
     "tpl_00",
     "tpl_01",
     "tpl_02",
-    "tpl_03",
-    "compass_n"
+    "tpl_03"
   ]
 }
