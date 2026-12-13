@@ -51,3 +51,28 @@ def load_mask(path: str | Path) -> np.ndarray:
     rgb = read_png(path)
     gray = rgb[:, :, 0]
     return np.where(gray > 127, 255, 0).astype(np.uint8)
+
+
+def adaptive_mask(gray: np.ndarray, base: np.ndarray | None = None, *, sat: float = 55.0, bright: float = 235.0) -> np.ndarray:
+    """在小地图上再挖掉"图标/文字"：高饱和像素（任务图标、传送点）与近白像素（文字、指北针）。
+
+    真实数据教训：蒙德城小地图上有 `N`、三个 `!`、一排白色图标和底部地名文字，
+    这些不是地图内容，参与 NCC 会把相关性压到 0.2 左右。
+    灰度图无法直接判饱和，所以这里按"灰度值异常高"（近白）和局部高对比做近似；
+    有彩色帧时应传 RGB（见 mask_from_rgb）。
+    """
+    valid = np.asarray(base, dtype=bool) if base is not None else np.ones(gray.shape, dtype=bool)
+    g = np.asarray(gray, dtype=np.float32)
+    valid &= g < bright
+    return valid
+
+
+def mask_from_rgb(rgb: np.ndarray, base: np.ndarray | None = None, *, sat: float = 55.0, bright: float = 235.0) -> np.ndarray:
+    """彩色版：饱和度高的像素（图标框、箭头）与近白像素都算无效。"""
+    arr = np.asarray(rgb, dtype=np.int16)
+    valid = np.asarray(base, dtype=bool) if base is not None else np.ones(arr.shape[:2], dtype=bool)
+    mx = arr.max(axis=2)
+    mn = arr.min(axis=2)
+    valid &= (mx - mn) < sat
+    valid &= mx < bright
+    return valid

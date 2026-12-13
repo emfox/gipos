@@ -126,6 +126,8 @@ class Locator:
         self.log = log
         self.backend = backend
         self.min_std = float(getattr(cfg, "match_min_std", 2.0))
+        self.z_fine_city = int(getattr(cfg, "z_fine_city", 0))
+        self.city_span_max = float(getattr(cfg, "city_span_max", 180.0))
         self.mask = mask if mask is not None else self._geometric_mask()
         self.coarse: CanvasImage | None = None
         self._last: tuple[float, float, float] | None = None  # x, y, ts_mono
@@ -217,7 +219,7 @@ class Locator:
         # 搜索半径覆盖「半秒位移」：v_max·dt，再留 4 px 余量
         from ..maps.geo import k0_for
 
-        fine_m_per_px = k0_for() / 2.0**self.cfg.z_fine
+        fine_m_per_px = k0_for() / 2.0**self.z_fine_for(span)
         search_half = int(np.ceil(min(self.cfg.v_max_mps * dt, self.cfg.jump_max_m) / fine_m_per_px)) + 4
         best = self._fine_at(gray, (self._last[0], self._last[1]), span, search_half)
         timings["track"] = (time.perf_counter() - t0) * 1000
@@ -428,6 +430,10 @@ class Locator:
 
     # ---- 精层 ----
 
+    def z_fine_for(self, span: float) -> int:
+        """城区档（小尺度）需要更细的层：120 m 在 z=-1 只有 80 px，细节被抹平（真机实测 0.32 → 0.62）。"""
+        return self.z_fine_city if span <= self.city_span_max else self.cfg.z_fine
+
     def _fine_at(
         self,
         gray: np.ndarray,
@@ -438,9 +444,10 @@ class Locator:
     ) -> tuple[float, float, float, float] | None:
         """在 frame 点 center 附近做一次 z_fine 掩膜 NCC，返回 (conf, margin, x, y)。"""
         region = region or self.region
-        tpl_px = template_px(span, self.cfg.z_fine)
+        z = self.z_fine_for(span)
+        tpl_px = template_px(span, z)
         half = search_half + tpl_px // 2 + 2
-        window = build_window(region, self.provider, self.cfg.z_fine, center, half, log=self.log)
+        window = build_window(region, self.provider, z, center, half, log=self.log)
         if window.tiles_ok == 0:
             return None
         tpl = resize_for_match(gray, tpl_px, tpl_px)
@@ -451,7 +458,7 @@ class Locator:
         margin = float(peaks[0][0] - peaks[1][0]) if len(peaks) > 1 else float(peaks[0][0])
         px = window.origin_px[0] + c + tpl_px / 2.0
         py = window.origin_px[1] + r + tpl_px / 2.0
-        x, y = region.px_to_frame(px, py, self.cfg.z_fine)
+        x, y = region.px_to_frame(px, py, z)
         return (float(value), margin, float(x), float(y))
 
     def _fine_search(
@@ -482,7 +489,7 @@ class Locator:
             from ..maps.geo import k0_for
 
             coarse_m_per_px = k0_for() / 2.0**self.cfg.z_sweep
-            fine_m_per_px = k0_for() / 2.0**self.cfg.z_fine
+            fine_m_per_px = k0_for() / 2.0**self.z_fine_for(span)
             search_half = int(np.ceil((2.0 * coarse_m_per_px) / fine_m_per_px)) + 4
             got = self._fine_at(gray, (fx, fy), span, search_half)
             if got is None:

@@ -240,6 +240,8 @@ class LocateCfg:
     z_coarse: int = -4
     z_mid: int = -2
     z_fine: int = -1
+    z_fine_city: int = 0          # 城区档（小尺度）用更细的层：0.75 m/px
+    city_span_max: float = 180.0  # span ≤ 该值视为城区档，精搜用 z_fine_city
     coarse_topk: int = 5
     coarse_verify_topk: int = 6
     track_window_px: int = 16
@@ -262,7 +264,7 @@ class LocateCfg:
     region_weak_margin: float = 0.10
     region_canvas_lru: int = 3
     region_ambiguous_max_s: float = 30.0
-    rotation_check: str = "auto"
+    rotation_check: str = "off"   # 游戏小地图固定北向上（真机确认）；auto 仅用于换地图时排查
     rotation_check_s: float = 30.0
     rotation_angles_deg: int = 60
     rotation_margin: float = 0.05
@@ -391,7 +393,7 @@ _SCHEMA: dict[str, dict[str, _Spec]] = {
         "region_weak_margin": _Spec(0.10, _float(0.0, 1.0)),
         "region_canvas_lru": _Spec(3, _int(1, 16)),
         "region_ambiguous_max_s": _Spec(30.0, _float(0.0, 600.0)),
-        "rotation_check": _Spec("auto", _str(("auto", "assume_fixed"))),
+        "rotation_check": _Spec("off", _str(("off", "auto", "assume_fixed"))),
         "rotation_check_s": _Spec(30.0, _float(1.0, 3600.0)),
         "rotation_angles_deg": _Spec(60, _int(0, 180)),
         "rotation_margin": _Spec(0.05, _float(0.0, 1.0)),
