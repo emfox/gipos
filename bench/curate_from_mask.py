@@ -52,6 +52,7 @@ def save(name: str, g: np.ndarray, m: np.ndarray) -> None:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--merge", action="store_true", help="并入已有库（默认重建）")
+    ap.add_argument("--no-arrows", action="store_true", help="不生成箭头旋转模板（箭头改由区域生长处理）")
     args = ap.parse_args()
     OUT.mkdir(parents=True, exist_ok=True)
     existing: list[str] = []
@@ -130,7 +131,7 @@ def main() -> None:
         save(nm, g, m)
         names.append(nm)
 
-    if arrow_comp is not None:
+    if arrow_comp is not None and not args.no_arrows:
         g, m = crop_pair(gray, ui, *arrow_comp)
         for angle in range(0, 360, 30):
             nm = f"arrow_r{angle:03d}"
