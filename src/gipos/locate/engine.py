@@ -127,6 +127,8 @@ class Locator:
         self.backend = backend
         self.min_std = float(getattr(cfg, "match_min_std", 2.0))
         self.z_fine_city = int(getattr(cfg, "z_fine_city", 0))
+        self.z_coarse_city = int(getattr(cfg, "z_coarse_city", -3))
+        self._coarse_canvases: dict[int, CanvasImage] = {}
         self.city_span_max = float(getattr(cfg, "city_span_max", 180.0))
         self.mask = mask if mask is not None else self._geometric_mask()
         self.coarse: CanvasImage | None = None
@@ -254,8 +256,8 @@ class Locator:
         if best_score < self.cfg.confidence_min:
             return
         fx, fy = self.coarse.frame_at(
-            row + template_px(best_span, self.cfg.z_sweep) / 2.0,
-            col + template_px(best_span, self.cfg.z_sweep) / 2.0,
+            row + template_px(best_span, self.coarse.z) / 2.0,
+            col + template_px(best_span, self.coarse.z) / 2.0,
             self.region,
         )
         drift_m = float(np.hypot(fx - x, fy - y))
@@ -399,15 +401,36 @@ class Locator:
 
     # ---- 粗层 ----
 
+    def z_coarse_for(self, spans: list[float]) -> int:
+        """城区档（小尺度）用更细的粗搜层；不然 120 m 在 z=-5 只有 5–10 px 模板，等于瞎猜。
+
+        实测（蒙德城）：z=-3 粗搜 span=120 模板 20 px → 真位置 0.754，次佳 0.554（差 0.20）；
+        z=-5 时真位置根本进不了前 8。
+        """
+        return self.z_coarse_city if spans and max(spans) <= self.city_span_max else self.cfg.z_sweep
+
+    def _coarse_canvas_at(self, z: int) -> CanvasImage:
+        # z_sweep 的那张由 prepare() 建好并进了 region LRU：优先复用，避免重复构建
+        if z == self.cfg.z_sweep and self._canvases.get(self.region.id) is not None:
+            return self._canvases[self.region.id]
+        cached = self._coarse_canvases.get(z)
+        if cached is None:
+            cached = build_canvas(self.region, self.provider, z, log=self.log)
+            self._coarse_canvases[z] = cached
+            if self.log is not None:
+                self.log.emit("map.ready", cached=cached.tiles_ok, total=cached.tiles_total)
+        return cached
+
     def _coarse_search(
         self, gray: np.ndarray, spans: list[float]
     ) -> list[tuple[float, float, int, int]]:
         """返回 [(score, span, row, col), ...]，按分数降序。"""
-        assert self.coarse is not None
-        canvas = self.coarse
+        z = self.z_coarse_for(spans)
+        canvas = self._coarse_canvas_at(z)
+        self.coarse = canvas  # 后续 frame_at / 漂移校验必须用同一张画布
         templates: list[tuple[np.ndarray, None]] = []
         for span in spans:
-            px = template_px(span, self.cfg.z_sweep)
+            px = template_px(span, z)
             templates.append((resize_for_match(gray, px, px), None))
         scores = ncc_map_multi(canvas.image, templates, backend=self.backend, min_std=self.min_std)
         out: list[tuple[float, float, int, int]] = []
@@ -482,13 +505,13 @@ class Locator:
             tried.append((row, col))
             # 粗层峰值 → frame 坐标
             fx, fy = self.coarse.frame_at(
-                row + template_px(span, self.cfg.z_sweep) / 2.0,
-                col + template_px(span, self.cfg.z_sweep) / 2.0,
+                row + template_px(span, self.coarse.z) / 2.0,
+                col + template_px(span, self.coarse.z) / 2.0,
                 self.region,
             )
             from ..maps.geo import k0_for
 
-            coarse_m_per_px = k0_for() / 2.0**self.cfg.z_sweep
+            coarse_m_per_px = k0_for() / 2.0**self.coarse.z
             fine_m_per_px = k0_for() / 2.0**self.z_fine_for(span)
             search_half = int(np.ceil((2.0 * coarse_m_per_px) / fine_m_per_px)) + 4
             got = self._fine_at(gray, (fx, fy), span, search_half)

@@ -166,3 +166,34 @@ class UiMaskTest(unittest.TestCase):
         frame = self._frame()
         valid = ui_mask(frame, radius=0.985, dilate_px=1)
         self.assertFalse(bool(valid[0, 0]), "圆外像素应无效")
+
+
+class UiMaskCleanTest(unittest.TestCase):
+    """碎点与图标整块覆盖（真机反馈）。"""
+
+    def _frame(self):
+        import numpy as np
+
+        img = np.zeros((120, 120, 3), dtype=np.uint8)
+        img[:, :] = (150, 160, 120)
+        return img
+
+    def test_single_pixel_speck_is_dropped(self):
+        from gipos.profile.mask import ui_mask
+
+        frame = self._frame()
+        frame[20, 30] = (250, 250, 250)  # 单个近白像素（真机上会随机出现）
+        valid = ui_mask(frame, radius=0.985, dilate_px=2)
+        self.assertTrue(bool(valid[20, 30]), "单个碎点不应被挖掉")
+
+    def test_icon_block_is_fully_covered(self):
+        import numpy as np
+
+        from gipos.profile.mask import ui_mask
+
+        frame = self._frame()
+        frame[60:75, 60:75] = (20, 20, 20)     # 图标黑实体
+        frame[60, 60:75] = (250, 250, 250)     # 图标白边
+        frame[67, 67] = (150, 150, 150)        # 图标内部的灰像素（按颜色抓不到）
+        valid = ui_mask(frame, radius=0.985, dilate_px=1)
+        self.assertFalse(bool(valid[67, 67]), "图标内部细节应被整块覆盖")

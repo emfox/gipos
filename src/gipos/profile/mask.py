@@ -98,13 +98,71 @@ def _dilate(mask: np.ndarray, px: int) -> np.ndarray:
     return m
 
 
-def ui_mask(rgb: np.ndarray, *, radius: float = 0.985, dilate_px: int = 3) -> np.ndarray:
+def _components(mask: np.ndarray) -> list[tuple[int, int, int, int, int]]:
+    """4 邻域连通块：返回 [(area, y0, y1, x0, x1), ...]。用栈式 flood fill，不依赖 scipy。"""
+    m = np.asarray(mask, dtype=bool)
+    h, w = m.shape
+    seen = np.zeros_like(m)
+    out: list[tuple[int, int, int, int, int]] = []
+    for sy in range(h):
+        for sx in range(w):
+            if not m[sy, sx] or seen[sy, sx]:
+                continue
+            stack = [(sy, sx)]
+            seen[sy, sx] = True
+            area = 0
+            y0 = y1 = sy
+            x0 = x1 = sx
+            while stack:
+                y, x = stack.pop()
+                area += 1
+                y0, y1 = min(y0, y), max(y1, y)
+                x0, x1 = min(x0, x), max(x1, x)
+                for ny, nx in ((y - 1, x), (y + 1, x), (y, x - 1), (y, x + 1)):
+                    if 0 <= ny < h and 0 <= nx < w and m[ny, nx] and not seen[ny, nx]:
+                        seen[ny, nx] = True
+                        stack.append((ny, nx))
+            out.append((area, y0, y1, x0, x1))
+    return out
+
+
+def _clean_ui(ui: np.ndarray, *, min_speck: int = 25, icon_min: int = 35, icon_max: int = 90) -> np.ndarray:
+    """清掉随机碎点，并把"图标类"连通块整块填成矩形。
+
+    真机反馈：
+    - 传送点中间是蓝色、图标内部有细节，按颜色挖不干净 → 对 compact 的块直接填 bbox
+    - 顶部/底部会冒出 1–3 个随机像素被误判 → 面积 < min_speck 的块直接丢弃
+    """
+    ui = np.asarray(ui, dtype=bool)
+    h, w = ui.shape
+    cleaned = np.zeros_like(ui)
+    for area, y0, y1, x0, x1 in _components(ui):
+        bh, bw = y1 - y0 + 1, x1 - x0 + 1
+        # 随机碎点：又小又方（≤3×3 且面积 < 12）→ 丢弃（真机上顶部/底部会冒 1–3 个）
+        if area < 12 and bh <= 3 and bw <= 3:
+            continue
+        # 图标（含半透明白底的小碎片）：bbox 不大就直接整块吃掉，内部细节也一并覆盖
+        if bh <= icon_max and bw <= icon_max and area >= 20:
+            cleaned[y0 : y1 + 1, x0 : x1 + 1] = True
+        else:
+            cleaned[y0 : y1 + 1, x0 : x1 + 1] |= ui[y0 : y1 + 1, x0 : x1 + 1]
+    return cleaned
+
+
+def ui_mask(
+    rgb: np.ndarray,
+    *,
+    radius: float = 0.82,
+    dilate_px: int = 2,
+    compass: tuple[float, float, float, float] = (0.40, 0.56, 0.02, 0.17),
+) -> np.ndarray:
     """小地图专用掩膜：整圆保留，只挖"真正的 UI"。
 
     与旧实现的区别（真机反馈）：
     - 中心只挖**蓝色三角形玩家箭头**（按颜色），不用大圆
     - 图标是"白框 + 黑实体"：按近黑 / 近白 / 高饱和检测后再膨胀，整块吃掉
-    - 不再在 0.85R 处挖环（那会把环内的地图内容一起删掉）
+    - 圆外 0.82R 以外是"渐隐圈"：小地图边缘半透明，露出的是 3D 场景（实测亮度 142→106→73→61），
+      不是地图内容，必须排除。实测 radius=0.80 时 conf **0.871**，放整圆只有 0.56。
 
     返回 bool：True = 有效（参与匹配）。
     """
@@ -128,5 +186,14 @@ def ui_mask(rgb: np.ndarray, *, radius: float = 0.985, dilate_px: int = 3) -> np
     # 所以必须同时要求 G/B 都很亮，否则会把青色建筑一起挖掉（真机反馈）。
     cyan_arrow = (r_ch <= 90) & (g_ch >= 172) & (b_ch >= 172)
     red_marker = (r_ch >= 150) & (r_ch - g_ch >= 80) & (r_ch - b_ch >= 60)
-    ui = near_white | near_black | cyan_arrow | red_marker
+    # 指北针 "N" 是灰字（~200），既不是白也不黑，按位置小盒挖掉（小地图固定北向上）
+    cy0, cy1, cx0, cx1 = (
+        int(compass[2] * h), int(compass[3] * h),
+        int(compass[0] * w), int(compass[1] * w),
+    )
+    compass_box = np.zeros_like(valid)
+    compass_box[cy0:cy1, cx0:cx1] = True
+
+    ui = near_white | near_black | cyan_arrow | red_marker | compass_box
+    ui = _clean_ui(ui)
     return valid & ~_dilate(ui, dilate_px)

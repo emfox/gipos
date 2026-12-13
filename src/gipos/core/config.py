@@ -241,6 +241,7 @@ class LocateCfg:
     z_mid: int = -2
     z_fine: int = -1
     z_fine_city: int = 0          # 城区档（小尺度）用更细的层：0.75 m/px
+    z_coarse_city: int = -3       # 城区档粗搜用 z=-3（6 m/px）：z=-5 时 120 m 只有 5–10 px 模板
     city_span_max: float = 180.0  # span ≤ 该值视为城区档，精搜用 z_fine_city
     coarse_topk: int = 5
     coarse_verify_topk: int = 6
