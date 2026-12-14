@@ -21,6 +21,7 @@ def main() -> None:
     ap.add_argument("--workers", type=int, default=16)
     ap.add_argument("--region", default="teyvat")
     ap.add_argument("--out", default="var/tiles-ref")
+    ap.add_argument("--no-epoch", action="store_true", help="直接写入 out/z{z}（按图层分目录时用）")
     args = ap.parse_args()
     cfg = load_config("var/config.toml")
     table, regions = load_regions_json("var/geo/regions.json")
@@ -30,7 +31,7 @@ def main() -> None:
         cfg.map.tile_url_template,
         cfg.map.level_offset,
         args.out,
-        str(table["epoch"]),
+        "" if args.no_epoch else str(table["epoch"]),
         workers=args.workers,
         log=None,
     )

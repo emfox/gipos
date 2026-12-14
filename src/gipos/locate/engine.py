@@ -308,15 +308,32 @@ class Locator:
             if rid == current.id or not region.enabled or tried >= limit - 1:
                 continue
             tried += 1
-            try:
-                self.prepare(rid)
-            except Exception:
+            if getattr(self.cfg, "cold_start", "sweep") != "tiles":
+                # 旧路径（测试/无参考包）：建画布后常规重定位
+                try:
+                    self.prepare(rid)
+                except Exception:
+                    continue
+                self._last = None
+                self.mode = "relocating"
+                alt = self._relocate_in_region(gray, timings, t_start, list(region.span_candidates or spans))
+                if alt.reason == "hit" and (best is None or alt.confidence > best.confidence):
+                    best = alt
                 continue
+            # 用离线参考分块直接探测该图层（不建 z_sweep 画布：那要 50–80 秒）
+            self.region = region
             self._last = None
             self.mode = "relocating"
-            alt = self._relocate_in_region(gray, timings, t_start, list(region.span_candidates or spans))
-            if alt.reason == "hit" and (best is None or alt.confidence > best.confidence):
-                best = alt
+            self.coarse = None
+            try:
+                cold = self._cold_tiles(gray, timings, t_start)
+            except Exception:
+                cold = None
+            if cold is not None and cold[0] >= getattr(self.cfg, "cold_confidence_min", 0.60):
+                alt = LocateResult(cold[1], cold[2], region.id, 120.0, cold[0], 0.0, "hit", timings, {})
+                if best is None or alt.confidence > best.confidence:
+                    best = alt
+            self.region = current
         if best is None:
             # 恢复原图层与历史状态
             self._last = saved_last
@@ -338,28 +355,43 @@ class Locator:
         from ..maps.offline import OfflineTileProvider
         from ..maps.regions import load_regions_json  # noqa: F401  (保持依赖显式)
 
-        if getattr(self, "_ref", None) is None:
+        if getattr(self, "_ref_cache", None) is None:
+            self._ref_cache = {}
+        if self._ref_cache.get(self.region.id) is None:
             from pathlib import Path
 
             base = Path(getattr(self.cfg, "ref_dir", "var/tiles-ref"))
             subs = sorted(p for p in base.glob("*") if p.is_dir()) if base.exists() else []
             if not subs:
                 return None
-            root = str(subs[0])
-            self._ref = OfflineTileProvider({self.region.id: self.region}, root, level_offset=13, log=None)
-        if getattr(self, "_land", None) is None:
+            # 优先用"按图层"的参考包（<epoch>/<region_id>/z{z}），没有则退回共用包
+            per_region = subs[0] / self.region.id
+            root = str(per_region if (per_region / "z-1").exists() else subs[0])
+            self._ref_cache[self.region.id] = OfflineTileProvider(
+                {self.region.id: self.region}, root, level_offset=13, log=None
+            )
+            self._ref = self._ref_cache[self.region.id]
+        if getattr(self, "_land_cache", None) is None:
+            self._land_cache = {}
+        if self._land_cache.get(self.region.id) is None:
             from pathlib import Path
 
-            cache = Path(getattr(self.cfg, "land_cache", "var/ref/land_z-4.npz"))
+            land_z = -4 if self.region.id == "teyvat" else -3
+            base_cache = Path(getattr(self.cfg, "land_cache", "var/ref/land_z-4.npz").replace("z-4", f"z{land_z}"))
+            cache = base_cache if self.region.id == "teyvat" else base_cache.with_name(
+                f"{base_cache.stem}_{self.region.id}{base_cache.suffix}"
+            )
             if cache.exists():
                 d = np.load(cache)
-                self._land = (d["image"], d["valid"], tuple(d["origin"]))
+                self._land_cache[self.region.id] = (d["image"], d["valid"], tuple(d["origin"]))
+                self._land = self._land_cache[self.region.id]
             else:
-                cv4 = build_canvas(self.region, self.provider, -4, log=None)
+                cv4 = build_canvas(self.region, self._ref, land_z, log=None)
                 cache.parent.mkdir(parents=True, exist_ok=True)
                 np.savez_compressed(cache, image=cv4.image.astype(np.float16),
                                     valid=cv4.valid, origin=np.array(cv4.origin_px))
-                self._land = (cv4.image, cv4.valid, cv4.origin_px)
+                self._land_cache[self.region.id] = (cv4.image, cv4.valid, cv4.origin_px)
+                self._land = self._land_cache[self.region.id]
         land_img, land_valid, land_origin = self._land
 
         tile = int(getattr(self.cfg, "cold_tile_px", 3000))
@@ -381,9 +413,10 @@ class Locator:
             for px in xs:
                 cx, cy = self.region.px_to_frame(px + tile // 2, py + tile // 2, -1)
                 c4x, c4y = self.region.frame_to_px(cx, cy, -4)
-                r4 = int((c4y - land_origin[1]) / 8)
-                c4 = int((c4x - land_origin[0]) / 8)
-                h4 = tile // 8
+                factor = 2 ** (-1 - land_z)  # z=-1 与陆地画布层级的比例（z=-4 → 8，z=-3 → 4）
+                r4 = int((c4y - land_origin[1]) / factor)
+                c4 = int((c4x - land_origin[0]) / factor)
+                h4 = tile // factor
                 patch = land_valid[max(0, r4):r4 + h4, max(0, c4):c4 + h4]
                 if patch.size == 0 or patch.mean() < 0.15:
                     continue
