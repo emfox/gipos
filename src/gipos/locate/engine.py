@@ -207,9 +207,11 @@ class Locator:
             return LocateResult(None, None, self.region.id, None, 0.0, 0.0, "no_texture",
                                 timings, {"std": std, "grad": round(grad, 2)})
 
-        if self.coarse is None:
+        # 冷启动走离线分块时，不需要 z_sweep 全域画布（那张画布要重试几千个 404，约 50s）
+        if self.coarse is None and getattr(self.cfg, "cold_start", "sweep") != "tiles":
             self.prepare()
-        assert self.coarse is not None
+        if getattr(self.cfg, "cold_start", "sweep") != "tiles" and self.coarse is None:
+            self.prepare()
 
         self._stats["frames"] += 1
         if self._last is not None and self.mode != "relocating":
@@ -397,17 +399,22 @@ class Locator:
         if not hits:
             return None
         hits.sort(reverse=True)
-        # z=0 确认
-        best = None
+        # 候选先用 z=-1（离线参考，磁盘）验证；只对最佳做一次 z=0 精确认（避免联网拉一片瓦片）
+        pre = None
         for _v, fx, fy in hits[: int(getattr(self.cfg, "cold_topk", 5))]:
-            got = self._fine_at(gray, (fx, fy), 120.0, 6)
+            got = self._fine_at(gray, (fx, fy), 120.0, 6, z_override=-1, provider=self._ref)
             if got is None:
                 continue
-            if best is None or got[0] > best[0]:
-                best = (got[0], got[2], got[3])
-        if best is None:
+            if pre is None or got[0] > pre[0]:
+                pre = (got[0], got[2], got[3])
+        if pre is None:
             return None
-        timings["cold_tiles"] = (time.perf_counter() - timings.get("_cold_t0", time.perf_counter())) * 1000
+        best = pre
+        # z=0 只是"锦上添花"：缺瓦片时按 0.8s 超时快速失败，绝不拖住冷启动
+        got = self._fine_at(gray, (pre[1], pre[2]), 120.0, 6, timeout=0.8)
+        if got is not None and got[0] >= pre[0] - 0.05:
+            best = (got[0], got[2], got[3])
+        timings["cold_tiles"] = (time.perf_counter() - t_start) * 1000 - float(timings.get("_cold_t0", 0.0))
         return best
 
     def _relocate_in_region(
@@ -415,7 +422,7 @@ class Locator:
     ) -> LocateResult:
         t0 = time.perf_counter()
         if getattr(self.cfg, "cold_start", "sweep") == "tiles":
-            timings["_cold_t0"] = time.perf_counter()
+            timings["_cold_t0"] = (time.perf_counter() - t_start) * 1000
             try:
                 cold = self._cold_tiles(gray, timings)
             except Exception:
@@ -568,13 +575,16 @@ class Locator:
         span: float,
         search_half: int,
         region: Region | None = None,
+        z_override: int | None = None,
+        timeout: float = 3.0,
+        provider=None,
     ) -> tuple[float, float, float, float] | None:
         """在 frame 点 center 附近做一次 z_fine 掩膜 NCC，返回 (conf, margin, x, y)。"""
         region = region or self.region
-        z = self.z_fine_for(span)
+        z = z_override if z_override is not None else self.z_fine_for(span)
         tpl_px = template_px(span, z)
         half = search_half + tpl_px // 2 + 2
-        window = build_window(region, self.provider, z, center, half, log=self.log)
+        window = build_window(region, provider or self.provider, z, center, half, log=self.log, timeout=timeout)
         if window.tiles_ok == 0:
             return None
         tpl = resize_for_match(gray, tpl_px, tpl_px)
