@@ -481,9 +481,33 @@ mask_adaptive        = false
 - **不是无线省电**：`iwlwifi power_save=N`（已关闭）
 - **不是 Windows 版本**：前缀为 Windows 10 Pro 19045
 
+### 15.2b GPU hang 复现（2026-12-14 22:40）
+
+加完 `psr/fbc/dc/sagv=0` 后仍复现**同一个 ecode**：
+
+```
+i915: Resetting rcs0 for preemption time out
+i915: YuanShen.exe[...] context reset due to GPU hang
+i915: GPU HANG: ecode 12:1:849fb6f1
+```
+
+结论：这四个是外围电源参数，**没打到根因**。根因按上游报告是 **RC6 → GuC 唤醒失败**，
+而本内核已移除 `i915.enable_rc6`（`/sys/module/i915/parameters/` 里没有该项）。
+待试（按顺序）：
+
+1. **`i915.enable_guc=0`**（关 GuC submission，回退 execlists，绕开 GuC 路径）
+2. **改用 Debian 稳定内核 `7.3.8`**（本机已装，开机菜单可选），排除自定义 RC 内核回归
+3. 插 eGPU（NVIDIA）——单位环境从未复现
+
 ### 15.3 未解决：`mhypbase` 崩溃
 
 现象：进入世界后约 60 秒，`output_log.txt` 只有一段 `mhypbase` 的栈，无 Unity 异常信息。
+**社区定性**：与《绝区零》同源问题——`MHYPBase.dll` 的**竞态**，崩溃栈逐字相同
+（`(mhypbase) ... SymGetSymFromAddr64 ...`）。CachyOS 论坛有人把 Proton 10/11.0-2/
+Experimental/Hotfix/GE 11-7/DW 11.0-13/CachyOS 全试过，同样崩。
+社区方案：① 用 strace 拖慢初始化（**在 Steam Runtime 容器下不可用**，实测游戏起不来，
+且对运行中进程 ptrace 有被反作弊判定为调试器的风险）② 换旧版 `mhypbase.dll`
+（有账号风险，不建议）。部分案例由服务端修复。
 反作弊是黑盒，下一步可试（未验证）：
 
 1. `PROTON_NO_NTSYNC=1` + GE-Proton11-17（CachyOS 补丁 + fsync 的组合尚未单独测过）
