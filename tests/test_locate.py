@@ -57,7 +57,7 @@ class LocatorTest(unittest.TestCase):
             margin_min=0.05,
             rotation_check="assume_fixed",
             track_window_px=16,
-        )
+        use_ui_mask=False)
         cls.locator = Locator(
             cls.region,
             cls.provider,
@@ -144,7 +144,7 @@ class TrackingTest(unittest.TestCase):
             margin_min=0.05,
             rotation_check="assume_fixed",
             drift_check_s=100.0,  # 本组不测漂移
-        )
+        use_ui_mask=False)
         cls.profile = make_profile()
 
     def make_locator(self):
@@ -197,7 +197,7 @@ class TrackingTest(unittest.TestCase):
     def test_drift_check_runs_and_reports_timing(self):
         cfg = LocateCfg(span_table_m=[360.0], z_sweep=-5, z_fine=-1,
                         confidence_min=0.55, margin_min=0.05,
-                        rotation_check="assume_fixed", drift_check_s=0.0)
+                        rotation_check="assume_fixed", drift_check_s=0.0, use_ui_mask=False)
         locator = Locator(self.region, self.provider, self.profile, cfg, mask=minimap_mask(218))
         locator.prepare()
         truth = (2500.0, -2500.0)
@@ -234,7 +234,7 @@ class RegionSwitchTest(unittest.TestCase):
             confidence_min=0.55, margin_min=0.05,
             rotation_check="assume_fixed", drift_check_s=100.0,
             region_strong_margin=0.10, region_switch_frames=2,
-        )
+        use_ui_mask=False)
         cls.profile = make_profile(218)
         cls.truth = (2000.0, -1500.0)
 

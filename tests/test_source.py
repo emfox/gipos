@@ -99,7 +99,7 @@ class GenshinSourceTest(unittest.TestCase):
             rotation_check="assume_fixed",
             publish_delta_m=2.5,
             publish_interval_s=1.0,
-        )
+        use_ui_mask=False)
 
     def build(self, images) -> tuple[GenshinSource, list[Position]]:
         source = GenshinSource(

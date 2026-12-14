@@ -80,7 +80,7 @@ class OfflinePackTest(unittest.TestCase):
         provider = OfflineTileProvider({self.region.id: self.region}, self.root, level_offset=13)
         cfg = LocateCfg(span_table_m=[360.0], z_sweep=-5, z_fine=-1,
                         confidence_min=0.55, margin_min=0.05,
-                        rotation_check="assume_fixed", drift_check_s=100.0)
+                        rotation_check="assume_fixed", drift_check_s=100.0, use_ui_mask=False)
         locator = Locator(self.region, provider, make_profile(), cfg, mask=minimap_mask(218))
         locator.prepare()
         truth = (2000.0, -1500.0)
