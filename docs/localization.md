@@ -456,3 +456,44 @@ mask_adaptive        = false
 `power-profiles-daemon` 被 mask，`auto-cpufreq`（EPP=performance、上限 3.4 GHz）
 与 `cpu-guard`（开机重设 EPP/上限）负责频率策略——重启后若 ppd 被拉起会退回
 `balanced + balance_performance`，表现为持续负载下降频甚至死机。
+
+## 15. 运行环境排障记录（2026-12-14 晚，核显 Iris Xe + KWin Wayland）
+
+当晚定位功能本身正常（见 §14），但游戏在本机反复卡死/崩溃。逐项排查结论如下，
+供以后遇到同类症状时直接对照，不必重跑一遍。
+
+### 15.1 症状与根因对照
+
+| 症状 | 现场证据 | 根因 | 处理 |
+|---|---|---|---|
+| 登录/加载页卡死，CPU 空转 | 61 个线程 `WCHAN=ntsync_schedule` | Proton/CachyOS 的 **ntsync** 在 CEF（游戏内浏览器）初始化时死锁 | `blacklist ntsync`（已写入 `/etc/modprobe.d/`），全局回退 fsync |
+| 画面冻结数秒后崩溃 | `dmesg`: `i915: GPU HANG: ecode 12:1:849...` | Intel 核显电源特性（PSR/FBC/DC/SAGV）唤醒时挂死 | GRUB 加 `i915.enable_psr=0 i915.enable_fbc=0 i915.enable_dc=0 i915.enable_sagv=0` |
+| 游戏内反复 `EnetPingTimeout` → 重连 | `ss`：路径 MTU 1492（PPPoE），接口却是 1500；UDP 大包被静默丢弃 | **MTU 不匹配** | `nmcli c modify zzz 802-11-wireless.mtu 1492`（已持久化） |
+| 仍在运行约 1 分钟后崩溃 | `output_log.txt` 栈全部落在 `mhypbase`（HoYoProtect 反作弊） | **未解决**：反作弊在 Wine 下的崩溃 | 见 15.3 |
+
+### 15.2 已排除项（都有实测依据）
+
+- **不是显卡性能/驱动版本**：Mesa 26.3.2 / Vulkan 1.4 已含原神相关 ANV 修复；关掉 i915 电源特性后 GPU hang 归零
+- **不是 Proton 版本**：CachyOS-11.0、Valve Proton 11.0、GE-Proton11-17 **三者都崩**，栈相同
+- **不是 ntsync**：模块彻底卸载（`/dev/ntsync` 不存在）后仍崩
+- **不是焦点**：不切窗口、不失焦，照样 ~1 分钟崩（此前"切窗口必崩"是同一崩溃路径被更早触发）
+- **不是网络代理**：mihomo-party 仅系统代理（7890/7891/7892），无 TUN 设备，游戏 UDP 不经过代理
+- **不是无线省电**：`iwlwifi power_save=N`（已关闭）
+- **不是 Windows 版本**：前缀为 Windows 10 Pro 19045
+
+### 15.3 未解决：`mhypbase` 崩溃
+
+现象：进入世界后约 60 秒，`output_log.txt` 只有一段 `mhypbase` 的栈，无 Unity 异常信息。
+反作弊是黑盒，下一步可试（未验证）：
+
+1. `PROTON_NO_NTSYNC=1` + GE-Proton11-17（CachyOS 补丁 + fsync 的组合尚未单独测过）
+2. 换 `Proton - Experimental`（跟随 Valve 最新 bleeding-edge）
+3. 用 eGPU（单位环境从未复现，说明与渲染路径相关）
+4. 反馈给 GE-Proton / CachyOS issue 区，附 `output_log.txt` 的 `mhypbase` 栈
+
+### 15.4 环境备忘
+
+- 桌面：KWin **Wayland**（游戏经 XWayland）；X11 会话可用（`/usr/share/xsessions/plasmax11.desktop`）
+- 核显：Iris Xe (TGL GT2, 0x9a49)，i915；无独显时 eGPU 不加载
+- 电源：`auto-cpufreq`（EPP=performance，上限 3.4 GHz）+ `cpu-guard` 兜底，`power-profiles-daemon` 已 mask
+- 网络：WiFi + PPPoE，路径 MTU **1492**

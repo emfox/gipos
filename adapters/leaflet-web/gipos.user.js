@@ -10,7 +10,8 @@
 // @connect      127.0.0.1
 // ==/UserScript==
 //
-// 契约：只用 docs/interfaces.md 的 /position 与 /geo；不修改站点源码、不 fork。
+// 契约：只用 docs/interfaces.md 的 /stream（SSE，缺失时回落 /position 轮询）与 /geo；
+// 不修改站点源码、不 fork。
 // 站点改版（CRS/实例抓取失败）时自禁用并提示，不静默失效。
 
 /* eslint-disable no-console */
@@ -21,6 +22,8 @@
     bus: "http://127.0.0.1:8765",
     frame: "genshin-map",
     pollMs: 500,
+    useStream: true,
+    geoTimeoutMs: 2000,
     projectionTolerancePx: 0.5,
     staleAgeS: 5,
   };
@@ -163,29 +166,82 @@
         fail("适配器初始化失败：" + e);
         return;
       }
-      loadGeo().then(pollLoop).catch(function (e) { fail(String(e && e.message || e)); });
+      loadGeo("teyvat").then(connect).catch(function (e) { fail(String(e && e.message || e)); });
     }
 
-    function loadGeo() {
-      var region = "teyvat";
-      return fetch(bus + "/geo?frame=" + DEFAULTS.frame + "&region=" + region)
+    function loadGeo(region) {
+      region = region || "teyvat";
+      state.geoByRegion = state.geoByRegion || {};
+      state.badRegions = state.badRegions || {};
+      if (state.geoByRegion[region]) {
+        state.geo = state.geoByRegion[region];
+        return Promise.resolve(state.geo);
+      }
+      if (state.badRegions[region]) {
+        return Promise.reject(new Error("该图层已确认不支持"));
+      }
+      var timeoutMs = DEFAULTS.geoTimeoutMs || 2000;
+      var req = fetch(bus + "/geo?frame=" + DEFAULTS.frame + "&region=" + region);
+      // 超时保护：总线/图层不可用时不能让消费端一直挂着
+      var guard = new Promise(function (_, reject) {
+        setTimeout(function () { reject(new Error("GET /geo 超时")); }, timeoutMs);
+      });
+      return Promise.race([req, guard])
+        .then(function (r) { return r; })
         .then(function (r) {
           if (!r.ok) throw new Error("GET /geo -> " + r.status);
           return r.json();
         })
         .then(function (geo) {
           state.geo = geo;
+          state.geoByRegion[region] = geo;
           var res = projectionResidual(state.map, geo, geo.bbox_frame);
           if (!isFinite(res.max) || res.max > DEFAULTS.projectionTolerancePx) {
             throw new Error("投影校验失败（残差 " + (res.max === Infinity ? "∞" : res.max.toFixed(2)) + " px）：站点 CRS 可能改版");
           }
           setPanel("已连接 · " + geo.region + " · epoch " + (geo.epoch || "?"));
+        })
+        .catch(function (e) {
+          state.badRegions[region] = true;   // 只尝试一次，避免每帧重试
+          throw e;
         });
     }
 
+    function connect() {
+      if (DEFAULTS.useStream && typeof window.EventSource === "function") {
+        try {
+          var es = new window.EventSource(bus + "/stream");
+          state.stream = es;
+          es.addEventListener("position", function (ev) { onStreamMessage(ev.data); });
+          es.onmessage = function (ev) { onStreamMessage(ev.data); };   // 兼容无 event 名的心跳/消息
+          es.onerror = function () {
+            // SSE 断了就回落轮询，别让消费端静默失效
+            setPanel("SSE 断开，改轮询", true);
+            try { es.close(); } catch (e) {}
+            state.stream = null;
+            pollLoop();
+          };
+          setPanel("已连接（SSE）");
+          return;
+        } catch (e) {
+          /* 落到轮询 */
+        }
+      }
+      pollLoop();
+    }
+
+    function onStreamMessage(data) {
+      if (!data) return;
+      var p;
+      try { p = JSON.parse(data); } catch (e) { return; }
+      if (p && p.schema && p.schema.indexOf("event") >= 0) return;   // 总线事件（非位置）
+      applyPosition(p);
+    }
+
     function pollLoop() {
-      var timer = setInterval(function () { pollOnce(); }, DEFAULTS.pollMs);
-      window.addEventListener("beforeunload", function () { clearInterval(timer); });
+      if (state.pollTimer) return;
+      state.pollTimer = setInterval(function () { pollOnce(); }, DEFAULTS.pollMs);
+      window.addEventListener("beforeunload", function () { clearInterval(state.pollTimer); });
     }
 
     function pollOnce() {
@@ -196,11 +252,18 @@
     }
 
     function applyPosition(p) {
-      if (!state.geo) return;
-      if (p.empty) { setPanel("等待第一个位置…"); return; }
+      if (!p || p.empty) { setPanel("等待第一个位置…"); return; }
+      var region = p.region || "teyvat";
+      if (!state.geo || state.geo.region !== region) {
+        // 图层变了：先立刻给出可读状态（不阻塞 UI），再后台尝试加载该图层的 geo
+        setPanel("该地图层暂不支持：" + region + "（尝试加载…）", true);
+        loadGeo(region).then(function () { applyPosition(p); })
+          .catch(function () { /* 已提示，等下一次位置事件 */ });
+        return;
+      }
       if (!supportedFrame(p.frame, state.geo)) { fail("不支持的坐标系：" + p.frame); return; }
-      if (!regionSupported(p.region || "teyvat", state.geo)) {
-        setPanel("该地图层暂不支持：" + p.region, true);
+      if (!regionSupported(region, state.geo)) {
+        setPanel("该地图层暂不支持：" + region, true);
         return;
       }
       var ll = frameToLatLng(p.x, p.y, state.geo.k0_m_per_px);
