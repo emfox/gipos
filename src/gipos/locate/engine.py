@@ -182,6 +182,15 @@ class Locator:
         t_start = time.perf_counter()
         gray = to_gray(rgb)
         mask = self.mask
+        if getattr(self.cfg, "use_ui_mask", True) and getattr(rgb, "ndim", 2) == 3 and rgb.shape[2] >= 3:
+            from ..profile.mask import ui_mask_with_library
+
+            t_mask = time.perf_counter()
+            ui = ui_mask_with_library(np.asarray(rgb))
+            timings["ui_mask"] = (time.perf_counter() - t_mask) * 1000
+            if ui.shape == gray.shape:
+                mask = (ui.astype(np.uint8)) * 255
+                self._frame_mask = mask
         if gray.shape != mask.shape:
             raise MapError(f"frame {gray.shape} != mask {mask.shape}")
 
@@ -474,7 +483,8 @@ class Locator:
         if window.tiles_ok == 0:
             return None
         tpl = resize_for_match(gray, tpl_px, tpl_px)
-        mask = resize_mask(self.mask, tpl_px, tpl_px)
+        base_mask = getattr(self, "_frame_mask", None)
+        mask = resize_mask(base_mask if base_mask is not None else self.mask, tpl_px, tpl_px)
         score, _ = ncc_map(window.image, tpl, mask=mask, backend=self.backend, min_std=self.min_std)
         value, (r, c) = peak(score)
         peaks = top_k(score, k=2, min_distance=max(4, tpl_px // 2))
@@ -636,7 +646,8 @@ class Locator:
         self._rotation_at = now
         tpl_px = template_px(span, self.cfg.z_coarse)
         tpl = resize_for_match(gray, tpl_px, tpl_px)
-        mask = resize_mask(self.mask, tpl_px, tpl_px)
+        base_mask = getattr(self, "_frame_mask", None)
+        mask = resize_mask(base_mask if base_mask is not None else self.mask, tpl_px, tpl_px)
         window = build_window(self.region, self.provider, self.cfg.z_coarse, (x, y), tpl_px, log=self.log)
         if window.tiles_ok == 0:
             return
