@@ -243,7 +243,9 @@ class Locator:
         if span > 360.0:
             search_half = max(search_half, 60)
         track_mode = (getattr(self.region, "cold", None) or {}).get("track_mode", "gray")
-        best = self._fine_at(gray, (self._last[0], self._last[1]), span, search_half, mode=track_mode)
+        # 走离线参考包：地下等图层的瓦片只在参考包里，用网络 provider 会取到空窗口
+        best = self._fine_at(gray, (self._last[0], self._last[1]), span, search_half,
+                             provider=self._ref_for(self.region), mode=track_mode)
         timings["track_mode"] = track_mode
         timings["track"] = (time.perf_counter() - t0) * 1000
         if best is None:
@@ -678,10 +680,10 @@ class Locator:
                 cold = None
             if cold is not None and cold[0] >= self._cold_cfg()["conf_min"]:
                 timings["total"] = (time.perf_counter() - t_start) * 1000
-                self._accept(cold[1], cold[2], cold[0], 120.0)
+                self._accept(cold[1], cold[2], cold[0], self._cold_cfg()["span"])
                 self.mode = "tracking"
                 self._stats["hits"] += 1
-                return LocateResult(cold[1], cold[2], self.region.id, 120.0, cold[0], 0.0, "hit", timings, {})
+                return LocateResult(cold[1], cold[2], self.region.id, self._cold_cfg()["span"], cold[0], 0.0, "hit", timings, {})
             # 冷启动没达标：直接判歧义（宁可不发），不回落全图粗搜（那会联网建画布，几十秒）
             timings["total"] = (time.perf_counter() - t_start) * 1000
             self._on_hold()
