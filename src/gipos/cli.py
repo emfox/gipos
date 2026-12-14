@@ -289,6 +289,10 @@ def _build_genshin_source(cfg: Config, log: EventLog, tile_pack: str | None = No
     wanted = cfg.source.region_lock or memo_id or profile.region_default
     by_id = {r.id: r for r in regions}
     region = by_id.get(wanted)
+    if region is None and memo_id:
+        # 记忆文件可能残留无效 id（例如测试写入的）→ 回退到 profile 默认
+        wanted = profile.region_default
+        region = by_id.get(wanted)
     if region is None:
         usable = [r.id for r in regions if r.enabled]
         raise ConfigError(f"region {wanted!r} not in table; available: {usable}")
