@@ -360,7 +360,7 @@ class Locator:
             if not subs:
                 return None
             per = subs[0] / region.id
-            root = str(per if (per / "z-1").exists() else subs[0])
+            root = str(per if per.is_dir() and any(per.glob("z*")) else subs[0])
             self._ref_cache[region.id] = OfflineTileProvider({region.id: region}, root, level_offset=13, log=None)
         return self._ref_cache[region.id]
 
@@ -445,6 +445,8 @@ class Locator:
         """离线参考分块冷启动：z=-4 陆地过滤 → z=-1 OpenCV 分块匹配 → top-k。"""
         import cv2
 
+        t0_total = time.perf_counter()
+
         from ..maps.canvas import build_window as _bw
         from ..maps.offline import OfflineTileProvider
         from ..maps.regions import load_regions_json  # noqa: F401  (保持依赖显式)
@@ -524,10 +526,10 @@ class Locator:
             return None
         best = pre
         # z=0 只是"锦上添花"：缺瓦片时按 0.8s 超时快速失败，绝不拖住冷启动
-        got = self._fine_at(gray, (pre[1], pre[2]), 120.0, 6, timeout=0.8)
+        got = self._fine_at(gray, (pre[1], pre[2]), 120.0, 6, timeout=0.8, provider=self._ref)
         if got is not None and got[0] >= pre[0] - 0.05:
             best = (got[0], got[2], got[3])
-        timings["cold_tiles"] = (time.perf_counter() - t_start) * 1000 - float(timings.get("_cold_t0", 0.0))
+        timings["cold_tiles"] = (time.perf_counter() - t0_total) * 1000
         return best
 
     def _relocate_in_region(
