@@ -279,7 +279,9 @@ class LocateCfg:
     cold_tile_px: int = 3000
     cold_topk: int = 5
     cold_confidence_min_other: float = 0.70   # 非主图层（地下等）：渲染差异大，用更低门槛
-    cold_margin_ratio: float = 1.8            # 峰/次峰 比值下限（比绝对分数更可靠的判据）     # 每帧用 UI 掩膜（箭头区域生长 + 图标模板）替代几何环掩膜   # NCC 低纹理门：窗口/模板在掩膜内的灰度标准差下限
+    cold_margin_ratio: float = 1.8
+    relocate_budget_s: float = 10.0    # 一次重定位的总时间预算（多图层串行时尤其重要）
+    relocate_backoff_max_s: float = 5.0  # 连续重定位失败后的退避上限            # 峰/次峰 比值下限（比绝对分数更可靠的判据）     # 每帧用 UI 掩膜（箭头区域生长 + 图标模板）替代几何环掩膜   # NCC 低纹理门：窗口/模板在掩膜内的灰度标准差下限
     publish_delta_m: float = 2.5
     publish_interval_s: float = 1.0
     mask_adaptive: bool = False
@@ -424,6 +426,8 @@ _SCHEMA: dict[str, dict[str, _Spec]] = {
         "cold_topk": _Spec(5, _int(1, 20)),
         "cold_confidence_min_other": _Spec(0.70, _float(0.0, 1.0)),
         "cold_margin_ratio": _Spec(1.8, _float(1.0, 20.0)),
+        "relocate_budget_s": _Spec(10.0, _float(1.0, 120.0)),
+        "relocate_backoff_max_s": _Spec(5.0, _float(0.5, 60.0)),
     },
 }
 

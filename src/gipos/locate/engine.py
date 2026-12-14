@@ -135,6 +135,9 @@ class Locator:
         self._last: tuple[float, float, float] | None = None  # x, y, ts_mono
         self._rgb: np.ndarray | None = None                   # 当前彩色帧（色度步骤用）
         self.region_memo_path: str | None = None              # 上次成功图层记忆（CLI 注入）
+        self._relocate_after: float = 0.0                     # 重定位退避截止（monotonic）
+        self._relocate_backoff: float = 1.0                   # 当前退避时长（翻倍增长）
+        self._last_region_id: str = ""                        # 上次成功定位的图层（用于尝试排序）
         self._ref_cache: dict = {}
         self._cold_canvases: dict = {}
         self._pending_jump: tuple[float, float, float, int] | None = None
@@ -184,6 +187,9 @@ class Locator:
         """一帧 → 一次定位结果。有历史位置时走跟踪态（只跑精层）。"""
         timings: dict[str, float] = {}
         t_start = time.perf_counter()
+        if self._last is None and time.monotonic() < self._relocate_after:
+            # 连续重定位失败后的退避：别每帧都跑完整冷启动（1 帧 5–10 s）
+            return LocateResult(None, None, self.region.id, None, 0.0, 0.0, "hold", {"backoff": 1.0}, {})
         self._rgb = rgb
         gray = to_gray(rgb)
         mask = self.mask
@@ -306,10 +312,21 @@ class Locator:
         # 冷启动且本图层不像：换其它候选图层再试一次（地下/渊下宫/活动图）
         cold_min = getattr(self.cfg, "cold_confidence_min", 0.80)
         weak = result.confidence < cold_min or result.reason in ("ambiguous", "low_conf", "no_match")
-        if cold and weak:
+        budget = float(getattr(self.cfg, "relocate_budget_s", 10.0))
+        elapsed = time.perf_counter() - t_start
+        if cold and weak and elapsed < budget:
             alt = self._try_other_region(gray, timings, t_start, spans)
             if alt is not None:
+                self._relocate_backoff = 1.0
+                self._relocate_after = 0.0
                 return alt
+        if result.reason != "hit":
+            # 连续失败退避：1s → 2s → 4s（上限 relocate_backoff_max_s），避免每帧跑完整冷启动
+            self._relocate_after = time.monotonic() + self._relocate_backoff
+            self._relocate_backoff = min(
+                self._relocate_backoff * 2.0,
+                float(getattr(self.cfg, "relocate_backoff_max_s", 5.0)),
+            )
         return result
 
     def _try_other_region(
@@ -323,7 +340,11 @@ class Locator:
         # 冷启动试其它图层：临时清掉历史位置，否则会被"跳变确认"挡住（那是另一套假设）
         saved_last = self._last
         saved_mode = self.mode
-        for rid, region in list(self.regions.items()):
+        ordered = sorted(
+            self.regions.items(),
+            key=lambda kv: (0 if kv[0] == self._last_region_id else 1, kv[0]),
+        )
+        for rid, region in ordered:
             if rid == current.id or not region.enabled or tried >= limit - 1:
                 continue
             tried += 1
@@ -772,6 +793,7 @@ class Locator:
         self._last = (x, y, time.monotonic())
         self._last_span = span
         self._track_failures = 0
+        self._last_region_id = self.region.id
         if self.region_memo_path:
             from pathlib import Path
 
