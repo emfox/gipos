@@ -265,7 +265,7 @@ def _load_icon_library():
     return lib
 
 
-def match_icons(gray: np.ndarray, lib, *, threshold: float = 0.90, nms_px: int = 20):
+def match_icons(gray: np.ndarray, lib, *, threshold: float = 0.85, nms_px: int = 20):
     """形状 NCC 找图标，返回 [(conf, row, col, name, template_mask)]。"""
     from ..maps.match import ncc_map, peak
 
