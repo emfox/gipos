@@ -263,3 +263,34 @@ def chroma(rgb: np.ndarray) -> np.ndarray:
     arr = np.asarray(rgb, dtype=np.float32)
     s = arr.sum(axis=2) + 1e-3
     return np.stack([arr[:, :, 0] / s, arr[:, :, 1] / s], axis=2)
+
+
+def build_canvas_rgb(region: Region, provider, z: int, *, timeout: float = 3.0, log=None) -> tuple[np.ndarray, tuple[float, float]]:
+    """整图彩色画布（仅用于色度搜索）：返回 (HxWx3 float32, origin_px)。"""
+    native_z = max(z, min(region.zoom_range))
+    factor = int(2 ** (native_z - z))
+    (fx0, fy0), (fx1, fy1) = region.bbox
+    tx0, ty0, tx1, ty1 = _tile_range(region, native_z, (fx0, fy0, fx1, fy1))
+    cols = (tx1 - tx0 + 1) * TILE_SIZE // factor
+    rows = (ty1 - ty0 + 1) * TILE_SIZE // factor
+    buf = np.zeros((rows, cols, 3), dtype=np.float32)
+    valid = np.zeros((rows, cols), dtype=bool)
+    for ty in range(ty0, ty1 + 1):
+        for tx in range(tx0, tx1 + 1):
+            try:
+                tile = provider.tile_blocking(region.id, native_z, tx, ty, timeout=timeout)
+            except Exception:
+                continue
+            g = _downsample(_to_gray(tile), factor)
+            if g.size == 0 or float(g.std()) < 1.0:
+                continue
+            rgb_small = np.stack([_downsample(tile[:, :, c].astype(np.float32), factor) for c in range(3)], axis=2)
+            r0 = (ty - ty0) * (TILE_SIZE // factor); c0 = (tx - tx0) * (TILE_SIZE // factor)
+            buf[r0:r0+rgb_small.shape[0], c0:c0+rgb_small.shape[1]] = rgb_small
+            valid[r0:r0+rgb_small.shape[0], c0:c0+rgb_small.shape[1]] = True
+    origin = (tx0 * (TILE_SIZE // factor) + 0.5, ty0 * (TILE_SIZE // factor) + 0.5)
+    if valid.any():
+        rr = np.where(valid.any(axis=1))[0]; cc = np.where(valid.any(axis=0))[0]
+        r0, r1 = int(rr[0]), int(rr[-1]) + 1; c0, c1 = int(cc[0]), int(cc[-1]) + 1
+        buf = buf[r0:r1, c0:c1]; origin = (origin[0] + c0, origin[1] + r0)
+    return buf, origin

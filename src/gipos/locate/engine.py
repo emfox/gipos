@@ -133,7 +133,6 @@ class Locator:
         self.mask = mask if mask is not None else self._geometric_mask()
         self.coarse: CanvasImage | None = None
         self._last: tuple[float, float, float] | None = None  # x, y, ts_mono
-        self._rgb: np.ndarray | None = None
         self._pending_jump: tuple[float, float, float, int] | None = None
         self._regime: float | None = None
         self._regime_streak = 0
@@ -181,7 +180,6 @@ class Locator:
         """一帧 → 一次定位结果。有历史位置时走跟踪态（只跑精层）。"""
         timings: dict[str, float] = {}
         t_start = time.perf_counter()
-        self._rgb = rgb
         gray = to_gray(rgb)
         mask = self.mask
         if getattr(self.cfg, "use_ui_mask", True) and getattr(rgb, "ndim", 2) == 3 and rgb.shape[2] >= 3:
@@ -308,32 +306,15 @@ class Locator:
             if rid == current.id or not region.enabled or tried >= limit - 1:
                 continue
             tried += 1
-            if getattr(self.cfg, "cold_start", "sweep") != "tiles":
-                # 旧路径（测试/无参考包）：建画布后常规重定位
-                try:
-                    self.prepare(rid)
-                except Exception:
-                    continue
-                self._last = None
-                self.mode = "relocating"
-                alt = self._relocate_in_region(gray, timings, t_start, list(region.span_candidates or spans))
-                if alt.reason == "hit" and (best is None or alt.confidence > best.confidence):
-                    best = alt
+            try:
+                self.prepare(rid)
+            except Exception:
                 continue
-            # 用离线参考分块直接探测该图层（不建 z_sweep 画布：那要 50–80 秒）
-            self.region = region
             self._last = None
             self.mode = "relocating"
-            self.coarse = None
-            try:
-                cold = self._cold_tiles(gray, timings, t_start)
-            except Exception:
-                cold = None
-            if cold is not None and cold[0] >= getattr(self.cfg, "cold_confidence_min", 0.60):
-                alt = LocateResult(cold[1], cold[2], region.id, 120.0, cold[0], 0.0, "hit", timings, {})
-                if best is None or alt.confidence > best.confidence:
-                    best = alt
-            self.region = current
+            alt = self._relocate_in_region(gray, timings, t_start, list(region.span_candidates or spans))
+            if alt.reason == "hit" and (best is None or alt.confidence > best.confidence):
+                best = alt
         if best is None:
             # 恢复原图层与历史状态
             self._last = saved_last
@@ -347,21 +328,7 @@ class Locator:
             self.log.emit("source.region_switch", **{"from": current.id, "to": best.region, "ncc": round(best.confidence, 3), "reason": "cold"})
         return best
 
-    def _canvas_at(self, region, z: int):
-        """从离线参考包拼一张整图（按 region+z 缓存）。"""
-        from ..maps.canvas import build_canvas
-
-        if getattr(self, "_cold_canvases", None) is None:
-            self._cold_canvases = {}
-        key = (region.id, z)
-        if key not in self._cold_canvases:
-            try:
-                self._cold_canvases[key] = build_canvas(region, self._ref, z, timeout=0.5, log=None)
-            except Exception:
-                self._cold_canvases[key] = None
-        return self._cold_canvases[key]
-
-    def _cold_tiles(self, gray: np.ndarray, timings: dict[str, float], t_start: float):
+    def _cold_tiles(self, gray: np.ndarray, timings: dict[str, float]):
         """离线参考分块冷启动：z=-4 陆地过滤 → z=-1 OpenCV 分块匹配 → top-k。"""
         import cv2
 
@@ -369,82 +336,73 @@ class Locator:
         from ..maps.offline import OfflineTileProvider
         from ..maps.regions import load_regions_json  # noqa: F401  (保持依赖显式)
 
-        if getattr(self, "_ref_cache", None) is None:
-            self._ref_cache = {}
-        if self._ref_cache.get(self.region.id) is None:
+        if getattr(self, "_ref", None) is None:
             from pathlib import Path
 
             base = Path(getattr(self.cfg, "ref_dir", "var/tiles-ref"))
             subs = sorted(p for p in base.glob("*") if p.is_dir()) if base.exists() else []
             if not subs:
                 return None
-            # 优先用"按图层"的参考包（<epoch>/<region_id>/z{z}），没有则退回共用包
-            per_region = subs[0] / self.region.id
-            root = str(per_region if (per_region / "z-1").exists() else subs[0])
-            self._ref_cache[self.region.id] = OfflineTileProvider(
-                {self.region.id: self.region}, root, level_offset=13, log=None
-            )
-            self._ref = self._ref_cache[self.region.id]
-        if getattr(self, "_land_cache", None) is None:
-            self._land_cache = {}
-        if self._land_cache.get(self.region.id) is None:
+            root = str(subs[0])
+            self._ref = OfflineTileProvider({self.region.id: self.region}, root, level_offset=13, log=None)
+        if getattr(self, "_land", None) is None:
             from pathlib import Path
 
-            land_z = -4 if self.region.id == "teyvat" else -3
-            base_cache = Path(getattr(self.cfg, "land_cache", "var/ref/land_z-4.npz").replace("z-4", f"z{land_z}"))
-            cache = base_cache if self.region.id == "teyvat" else base_cache.with_name(
-                f"{base_cache.stem}_{self.region.id}{base_cache.suffix}"
-            )
+            cache = Path(getattr(self.cfg, "land_cache", "var/ref/land_z-4.npz"))
             if cache.exists():
                 d = np.load(cache)
-                self._land_cache[self.region.id] = (d["image"], d["valid"], tuple(d["origin"]))
-                self._land = self._land_cache[self.region.id]
+                self._land = (d["image"], d["valid"], tuple(d["origin"]))
             else:
-                cv4 = build_canvas(self.region, self._ref, land_z, log=None)
+                cv4 = build_canvas(self.region, self.provider, -4, log=None)
                 cache.parent.mkdir(parents=True, exist_ok=True)
                 np.savez_compressed(cache, image=cv4.image.astype(np.float16),
                                     valid=cv4.valid, origin=np.array(cv4.origin_px))
-                self._land_cache[self.region.id] = (cv4.image, cv4.valid, cv4.origin_px)
-                self._land = self._land_cache[self.region.id]
+                self._land = (cv4.image, cv4.valid, cv4.origin_px)
         land_img, land_valid, land_origin = self._land
 
-        # 遍历该图层的 span 候选；每个 span 选一个让模板落在 120–260 px 的层级做整图搜索
-        spans = list(self.region.span_candidates or [120.0])
-        hits: list[tuple[float, float, float, float]] = []
-        best_zc = -1
-        for span in spans:
-            zc = None
-            for z in range(0, int(min(self.region.zoom_range)) - 1, -1):
-                tp0 = template_px(float(span), z)
-                if 110 <= tp0 <= 280:
-                    zc = z
-                    break
-            if zc is None:
-                continue
-            tp = template_px(float(span), zc)
-            canvas = self._canvas_at(self.region, zc)
-            if canvas is None or canvas.image.shape[0] <= tp or canvas.image.shape[1] <= tp:
-                continue
-            tpl = resize_for_match(gray, tp, tp)
-            base_mask = getattr(self, "_frame_mask", None)
-            mm = resize_mask(base_mask if base_mask is not None else self.mask, tp, tp).astype(np.float32)
-            if not (mm > 0).any():
-                continue
-            sc, _ = ncc_map(canvas.image, tpl, mask=mm, min_std=1.0)
-            for v, (r, c) in top_k(sc, k=int(getattr(self.cfg, "cold_topk", 5)), min_distance=tp // 2):
-                if v < 0.10:
+        tile = int(getattr(self.cfg, "cold_tile_px", 3000))
+        (fx0, fy0), (fx1, fy1) = self.region.bbox
+        px0, py0 = self.region.frame_to_px(fx0, fy0, -1)
+        px1, py1 = self.region.frame_to_px(fx1, fy1, -1)
+        xs = np.arange(min(px0, px1), max(px0, px1), tile)
+        ys = np.arange(min(py0, py1), max(py0, py1), tile)
+        tp1 = template_px(120.0, -1)
+        tpl = resize_for_match(gray, tp1, tp1)
+        base_mask = getattr(self, "_frame_mask", None)
+        mm = resize_mask(base_mask if base_mask is not None else self.mask, tp1, tp1) > 0.5
+        if not mm.any():
+            return None
+        tpl_filled = np.where(mm, tpl, np.float32(tpl[mm].mean())).astype(np.float32)
+
+        hits = []
+        for py in ys:
+            for px in xs:
+                cx, cy = self.region.px_to_frame(px + tile // 2, py + tile // 2, -1)
+                c4x, c4y = self.region.frame_to_px(cx, cy, -4)
+                r4 = int((c4y - land_origin[1]) / 8)
+                c4 = int((c4x - land_origin[0]) / 8)
+                h4 = tile // 8
+                patch = land_valid[max(0, r4):r4 + h4, max(0, c4):c4 + h4]
+                if patch.size == 0 or patch.mean() < 0.15:
                     continue
-                fx, fy = self.region.px_to_frame(canvas.origin_px[0] + c + tp / 2,
-                                                 canvas.origin_px[1] + r + tp / 2, zc)
-                hits.append((float(v), float(fx), float(fy), float(span)))
-            best_zc = zc
-        timings["cold_z"] = best_zc
-        zc = best_zc
+                try:
+                    win = _bw(self.region, self._ref, -1, (cx, cy), tile // 2)
+                except Exception:
+                    continue
+                if win.tiles_ok < 4 or win.image.shape[0] <= tp1:
+                    continue
+                res = cv2.matchTemplate(win.image, tpl_filled, cv2.TM_CCOEFF_NORMED)
+                _mn, mx, _ml, ml = cv2.minMaxLoc(res)
+                fx, fy = self.region.px_to_frame(win.origin_px[0] + ml[0] + tp1 / 2,
+                                                 win.origin_px[1] + ml[1] + tp1 / 2, -1)
+                hits.append((float(mx), fx, fy))
+        if not hits:
+            return None
         hits.sort(reverse=True)
         # 候选先用 z=-1（离线参考，磁盘）验证；只对最佳做一次 z=0 精确认（避免联网拉一片瓦片）
         pre = None
-        for _v, fx, fy, _span in hits[: int(getattr(self.cfg, "cold_topk", 5))]:
-            got = self._fine_at(gray, (fx, fy), _span, 6, z_override=zc)
+        for _v, fx, fy in hits[: int(getattr(self.cfg, "cold_topk", 5))]:
+            got = self._fine_at(gray, (fx, fy), 120.0, 6, z_override=-1, provider=self._ref)
             if got is None:
                 continue
             if pre is None or got[0] > pre[0]:
@@ -453,7 +411,7 @@ class Locator:
             return None
         best = pre
         # z=0 只是"锦上添花"：缺瓦片时按 0.8s 超时快速失败，绝不拖住冷启动
-        got = self._fine_at(gray, (pre[1], pre[2]), pre[3] if len(pre) > 3 else 120.0, 6, z_override=zc, timeout=0.8)
+        got = self._fine_at(gray, (pre[1], pre[2]), 120.0, 6, timeout=0.8)
         if got is not None and got[0] >= pre[0] - 0.05:
             best = (got[0], got[2], got[3])
         timings["cold_tiles"] = (time.perf_counter() - t_start) * 1000 - float(timings.get("_cold_t0", 0.0))
@@ -466,17 +424,20 @@ class Locator:
         if getattr(self.cfg, "cold_start", "sweep") == "tiles":
             timings["_cold_t0"] = (time.perf_counter() - t_start) * 1000
             try:
-                cold = self._cold_tiles(gray, timings, t_start)
-            except Exception as exc:  # 冷启动失败不应静默：记录后回落全域粗搜
+                cold = self._cold_tiles(gray, timings)
+            except Exception:
                 cold = None
-                if self.log is not None:
-                    self.log.emit("locate.cold_failed", error=f"{type(exc).__name__}: {exc}")
             if cold is not None and cold[0] >= getattr(self.cfg, "cold_confidence_min", 0.80):
                 timings["total"] = (time.perf_counter() - t_start) * 1000
-                self._accept(cold[1], cold[2], cold[0], float((self.region.span_candidates or [120.0])[0]))
+                self._accept(cold[1], cold[2], cold[0], 120.0)
                 self.mode = "tracking"
                 self._stats["hits"] += 1
                 return LocateResult(cold[1], cold[2], self.region.id, 120.0, cold[0], 0.0, "hit", timings, {})
+            # 冷启动没达标：直接判歧义（宁可不发），不回落全图粗搜（那会联网建画布，几十秒）
+            timings["total"] = (time.perf_counter() - t_start) * 1000
+            self._on_hold()
+            return LocateResult(None, None, self.region.id, None, 0.0, 0.0, "ambiguous", timings,
+                                {"cold_conf": 0.0 if cold is None else round(cold[0], 3)})
         coarse_results = self._coarse_search(gray, spans)
         timings["coarse"] = (time.perf_counter() - t0) * 1000
         if not coarse_results:
@@ -690,79 +651,16 @@ class Locator:
                 and float(np.hypot(v[2] - best[2], v[3] - best[3])) > self.cfg.agree_m
             ]
             if others:
-                # 颜色决胜：灰度的前两名几乎同分时，用色度做独立证据
-                better = self._color_tiebreak(gray, best, others[0])
-                if better is not None:
-                    best = better
-                    others = []
-                if others:
-                    timings["ambiguous"] = 1.0
-                    if ambiguous is not None:
-                        ambiguous["flag"] = True
-                    if self.log is not None:
-                        self.log.emit(
-                            "locate.region_ambiguous",
-                            scores=f"{best[0]:.3f}/{others[0][0]:.3f}",
-                        )
-                    return None
+                timings["ambiguous"] = 1.0
+                if ambiguous is not None:
+                    ambiguous["flag"] = True
+                if self.log is not None:
+                    self.log.emit(
+                        "locate.region_ambiguous",
+                        scores=f"{best[0]:.3f}/{others[0][0]:.3f}",
+                    )
+                return None
         return best
-
-    def _color_tiebreak(self, gray, best, other):
-        """灰度前两名几乎同分时，用色度 NCC 决胜；差距不够大就返回 None（保持歧义）。
-
-        依据：色度 r/(r+g+b) 对整体明暗/调色不敏感，但对"红屋顶 vs 绿地 vs 水面"敏感。
-        """
-        if self._rgb is None:
-            return None
-        try:
-            from ..maps.canvas import build_window_rgb, chroma
-
-            span = 120.0
-            z = self.z_fine_for(span)
-            tp = template_px(span, z)
-            tpl = np.stack([resize_for_match(np.asarray(self._rgb)[:, :, c].astype(np.float32), tp, tp) for c in range(3)], axis=2)
-            tpl_c = chroma(tpl)
-            base = getattr(self, "_frame_mask", None)
-            mask = resize_mask(base if base is not None else self.mask, tp, tp).astype(np.float32)
-            half = tp // 2 + 30
-            scores = []
-            for cand in (best, other):
-                win, _origin = build_window_rgb(self.region, self.provider, z, (cand[2], cand[3]), half, timeout=0.8)
-                if win.shape[0] <= tp or win.shape[1] <= tp:
-                    return None
-                cw = chroma(win)
-                s = sum(float(ncc_map(cw[:, :, i], tpl_c[:, :, i], mask=mask, min_std=0.001)[0].max()) for i in range(2)) / 2.0
-                scores.append(s)
-            if scores[0] - scores[1] >= 0.10:
-                return best
-            if scores[1] - scores[0] >= 0.10:
-                self._stats["hits"] += 0
-                return other
-        except Exception:
-            return None
-        return None
-
-    def _chroma_conf(self, region, center: tuple[float, float], span: float, z: int) -> float | None:
-        """色度（r/(r+g+b), g/(r+g+b)）掩膜 NCC，用于灰度不可靠时的确认。"""
-        from ..maps.canvas import build_window_rgb, chroma
-
-        if self._rgb is None:
-            return None
-        tp = template_px(span, z)
-        if tp < 24:
-            return None
-        win, _origin = build_window_rgb(region, self.provider, z, center, tp // 2 + 8, timeout=0.6)
-        if win.shape[0] < tp or win.shape[1] < tp:
-            return None
-        rgbt = self._rgb
-        tpl = chroma(np.stack([resize_for_match(np.asarray(rgbt)[:, :, c].astype(np.float32), tp, tp) for c in range(3)], axis=2))
-        cw = chroma(win)
-        base = getattr(self, "_frame_mask", None)
-        m = resize_mask(base if base is not None else self.mask, tp, tp).astype(np.float32)
-        tot = 0.0
-        for i in range(2):
-            tot += float(ncc_map(cw[:, :, i], tpl[:, :, i], mask=m, min_std=0.0005)[0].max())
-        return tot / 2.0
 
     # ---- 多层判别（FR-14） ----
 
