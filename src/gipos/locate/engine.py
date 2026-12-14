@@ -257,18 +257,17 @@ class Locator:
             return
         self._drift_at = now
         t0 = time.perf_counter()
-        coarse = self._coarse_search(gray, [span])
+        # 局部复核：在当前位置附近 ±150 m 内重开一次精搜，比全图粗搜便宜两个数量级
+        from ..maps.geo import k0_for as _k0
+
+        half_px = int(np.ceil(150.0 / (_k0() / 2.0 ** self.z_fine_for(span)))) + 4
+        got = self._fine_at(gray, (x, y), span, half_px)
         timings["drift"] = (time.perf_counter() - t0) * 1000
-        if not coarse:
+        if got is None:
             return
-        best_score, best_span, row, col = coarse[0]
+        best_score, _margin, fx, fy = got
         if best_score < self.cfg.confidence_min:
             return
-        fx, fy = self.coarse.frame_at(
-            row + template_px(best_span, self.coarse.z) / 2.0,
-            col + template_px(best_span, self.coarse.z) / 2.0,
-            self.region,
-        )
         drift_m = float(np.hypot(fx - x, fy - y))
         if drift_m > getattr(self.cfg, "drift_threshold_m", 50.0) and best_score >= conf + 0.02:
             self.mode = "relocating"
@@ -415,7 +414,7 @@ class Locator:
         self, gray: np.ndarray, timings: dict[str, float], t_start: float, spans: list[float]
     ) -> LocateResult:
         t0 = time.perf_counter()
-        if getattr(self.cfg, "cold_start", "sweep") == "tiles" and self._last is None:
+        if getattr(self.cfg, "cold_start", "sweep") == "tiles":
             timings["_cold_t0"] = time.perf_counter()
             try:
                 cold = self._cold_tiles(gray, timings)
