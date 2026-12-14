@@ -238,7 +238,13 @@ class Locator:
 
         fine_m_per_px = k0_for() / 2.0**self.z_fine_for(span)
         search_half = int(np.ceil(min(self.cfg.v_max_mps * dt, self.cfg.jump_max_m) / fine_m_per_px)) + 4
-        best = self._fine_at(gray, (self._last[0], self._last[1]), span, search_half)
+        # 视野大的图层（地下 1090 m）在细层上模板本身就有 700+ px，
+        # 冷启动的位置误差（±10 m 级）需要更大的搜索余量
+        if span > 360.0:
+            search_half = max(search_half, 60)
+        track_mode = (getattr(self.region, "cold", None) or {}).get("track_mode", "gray")
+        best = self._fine_at(gray, (self._last[0], self._last[1]), span, search_half, mode=track_mode)
+        timings["track_mode"] = track_mode
         timings["track"] = (time.perf_counter() - t0) * 1000
         if best is None:
             self._on_hold()
@@ -813,7 +819,14 @@ class Locator:
     # ---- 精层 ----
 
     def z_fine_for(self, span: float) -> int:
-        """城区档（小尺度）需要更细的层：120 m 在 z=-1 只有 80 px，细节被抹平（真机实测 0.32 → 0.62）。"""
+        """城区档（小尺度）需要更细的层：120 m 在 z=-1 只有 80 px，细节被抹平（真机实测 0.32 → 0.62）。
+
+        图层可在 regions.json 的 cold.track_z 里覆盖（例：地下图层最细只有 z=-1，
+        用 z=0 跟踪会拿到空瓦片 → 一直 low_conf）。
+        """
+        override = (getattr(self.region, "cold", None) or {}).get("track_z")
+        if override is not None:
+            return int(override)
         return self.z_fine_city if span <= self.city_span_max else self.cfg.z_fine
 
     def _fine_at(
@@ -826,6 +839,7 @@ class Locator:
         z_override: int | None = None,
         timeout: float = 3.0,
         provider=None,
+        mode: str = "gray",
     ) -> tuple[float, float, float, float] | None:
         """在 frame 点 center 附近做一次 z_fine 掩膜 NCC，返回 (conf, margin, x, y)。"""
         region = region or self.region
@@ -838,7 +852,40 @@ class Locator:
         tpl = resize_for_match(gray, tpl_px, tpl_px)
         base_mask = getattr(self, "_frame_mask", None)
         mask = resize_mask(base_mask if base_mask is not None else self.mask, tpl_px, tpl_px)
-        score, _ = ncc_map(window.image, tpl, mask=mask, backend=self.backend, min_std=self.min_std)
+        win_img = window.image
+        min_std = self.min_std
+        if mode == "locnorm":
+            import cv2
+
+            def _ln(a, sig=8.0):
+                a = np.asarray(a, dtype=np.float32)
+                b = cv2.GaussianBlur(a, (0, 0), sig)
+                hp = a - b
+                return hp / (cv2.GaussianBlur(np.abs(hp), (0, 0), sig * 2) + 3.0)
+
+            win_img, tpl, min_std = _ln(win_img), _ln(tpl), 0.01
+        elif mode == "chroma" and self._rgb is not None:
+            from ..maps.canvas import build_window_rgb, chroma
+
+            rgb_win, origin_rgb = build_window_rgb(region, provider or self.provider, z, center, half,
+                                                   timeout=timeout)
+            if rgb_win.shape[0] >= tpl_px and rgb_win.shape[1] >= tpl_px:
+                rgb_tpl = chroma(np.stack([resize_for_match(np.asarray(self._rgb)[:, :, k].astype(np.float32), tpl_px, tpl_px)
+                                            for k in range(3)], axis=2))
+                cw = chroma(rgb_win)
+                score = None
+                for k in range(2):
+                    part = ncc_map(cw[:, :, k], rgb_tpl[:, :, k], mask=mask, min_std=0.0005)[0]
+                    score = part if score is None else score + part
+                score = score / 2.0
+                value, (r, c) = peak(score)
+                peaks = top_k(score, k=2, min_distance=max(4, tpl_px // 2))
+                margin = float(peaks[0][0] - peaks[1][0]) if len(peaks) > 1 else float(peaks[0][0])
+                px = origin_rgb[0] + c + tpl_px / 2.0
+                py = origin_rgb[1] + r + tpl_px / 2.0
+                x, y = region.px_to_frame(px, py, z)
+                return (float(value), margin, float(x), float(y))
+        score, _ = ncc_map(win_img, tpl, mask=mask, backend=self.backend, min_std=min_std)
         value, (r, c) = peak(score)
         peaks = top_k(score, k=2, min_distance=max(4, tpl_px // 2))
         margin = float(peaks[0][0] - peaks[1][0]) if len(peaks) > 1 else float(peaks[0][0])
