@@ -252,6 +252,14 @@ class Locator:
             self._on_hold()
             return LocateResult(None, None, self.region.id, span, 0.0, 0.0, "low_conf", timings, {})
         conf, margin, x, y = best
+        # 粗层级有洞时（站点在地图边缘只给占位图）回退到更细层级再试一次
+        if (conf < getattr(self.cfg, "track_confidence_min", 0.65)
+                and self.z_fine_for(span) != -1):
+            alt = self._fine_at(gray, (self._last[0], self._last[1]), span, search_half,
+                                provider=self._ref_for(self.region), mode=track_mode, z_override=-1)
+            if alt is not None and alt[0] > conf:
+                conf, margin, x, y = alt
+                timings["track_fallback_z"] = -1
         # 跟踪态门更严：已知自己在哪，真匹配应该很强；否则宁可重定位
         if conf < getattr(self.cfg, "track_confidence_min", 0.65) or margin < self.cfg.margin_min:
             self._on_hold()
