@@ -224,7 +224,7 @@ def ncc_map_multi(
         if tpl.shape[0] > H or tpl.shape[1] > W:
             raise MapError(f"template {tpl.shape} larger than image {img.shape}")
         if resolved == "opencv" and mask is None:
-            results.append(ncc_map_opencv(img, tpl))
+            results.append((ncc_map_opencv(img, tpl), "opencv"))
         else:
             results.append((np.empty((0, 0), np.float32), "numpy"))
             np_entries.append(idx)

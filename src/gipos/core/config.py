@@ -272,7 +272,12 @@ class LocateCfg:
     tex_min_std: float = 3.0
     tex_min_grad: float = 2.0
     match_min_std: float = 2.0
-    use_ui_mask: bool = True     # 每帧用 UI 掩膜（箭头区域生长 + 图标模板）替代几何环掩膜   # NCC 低纹理门：窗口/模板在掩膜内的灰度标准差下限
+    use_ui_mask: bool = True
+    cold_start: str = "sweep"        # tiles=离线参考分块冷启动；sweep=旧的 z_sweep 全图粗搜
+    ref_dir: str = "var/tiles-ref"   # 预下载的 z=-1 参考瓦片根目录
+    land_cache: str = "var/ref/land_z-4.npz"
+    cold_tile_px: int = 3000
+    cold_topk: int = 5     # 每帧用 UI 掩膜（箭头区域生长 + 图标模板）替代几何环掩膜   # NCC 低纹理门：窗口/模板在掩膜内的灰度标准差下限
     publish_delta_m: float = 2.5
     publish_interval_s: float = 1.0
     mask_adaptive: bool = False

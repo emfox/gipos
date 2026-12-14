@@ -327,10 +327,106 @@ class Locator:
             self.log.emit("source.region_switch", **{"from": current.id, "to": best.region, "ncc": round(best.confidence, 3), "reason": "cold"})
         return best
 
+    def _cold_tiles(self, gray: np.ndarray, timings: dict[str, float]):
+        """离线参考分块冷启动：z=-4 陆地过滤 → z=-1 OpenCV 分块匹配 → top-k。"""
+        import cv2
+
+        from ..maps.canvas import build_window as _bw
+        from ..maps.offline import OfflineTileProvider
+        from ..maps.regions import load_regions_json  # noqa: F401  (保持依赖显式)
+
+        if getattr(self, "_ref", None) is None:
+            from pathlib import Path
+
+            base = Path(getattr(self.cfg, "ref_dir", "var/tiles-ref"))
+            subs = sorted(p for p in base.glob("*") if p.is_dir()) if base.exists() else []
+            if not subs:
+                return None
+            root = str(subs[0])
+            self._ref = OfflineTileProvider({self.region.id: self.region}, root, level_offset=13, log=None)
+        if getattr(self, "_land", None) is None:
+            from pathlib import Path
+
+            cache = Path(getattr(self.cfg, "land_cache", "var/ref/land_z-4.npz"))
+            if cache.exists():
+                d = np.load(cache)
+                self._land = (d["image"], d["valid"], tuple(d["origin"]))
+            else:
+                cv4 = build_canvas(self.region, self.provider, -4, log=None)
+                cache.parent.mkdir(parents=True, exist_ok=True)
+                np.savez_compressed(cache, image=cv4.image.astype(np.float16),
+                                    valid=cv4.valid, origin=np.array(cv4.origin_px))
+                self._land = (cv4.image, cv4.valid, cv4.origin_px)
+        land_img, land_valid, land_origin = self._land
+
+        tile = int(getattr(self.cfg, "cold_tile_px", 3000))
+        (fx0, fy0), (fx1, fy1) = self.region.bbox
+        px0, py0 = self.region.frame_to_px(fx0, fy0, -1)
+        px1, py1 = self.region.frame_to_px(fx1, fy1, -1)
+        xs = np.arange(min(px0, px1), max(px0, px1), tile)
+        ys = np.arange(min(py0, py1), max(py0, py1), tile)
+        tp1 = template_px(120.0, -1)
+        tpl = resize_for_match(gray, tp1, tp1)
+        base_mask = getattr(self, "_frame_mask", None)
+        mm = resize_mask(base_mask if base_mask is not None else self.mask, tp1, tp1) > 0.5
+        if not mm.any():
+            return None
+        tpl_filled = np.where(mm, tpl, np.float32(tpl[mm].mean())).astype(np.float32)
+
+        hits = []
+        for py in ys:
+            for px in xs:
+                cx, cy = self.region.px_to_frame(px + tile // 2, py + tile // 2, -1)
+                c4x, c4y = self.region.frame_to_px(cx, cy, -4)
+                r4 = int((c4y - land_origin[1]) / 8)
+                c4 = int((c4x - land_origin[0]) / 8)
+                h4 = tile // 8
+                patch = land_valid[max(0, r4):r4 + h4, max(0, c4):c4 + h4]
+                if patch.size == 0 or patch.mean() < 0.15:
+                    continue
+                try:
+                    win = _bw(self.region, self._ref, -1, (cx, cy), tile // 2)
+                except Exception:
+                    continue
+                if win.tiles_ok < 4 or win.image.shape[0] <= tp1:
+                    continue
+                res = cv2.matchTemplate(win.image, tpl_filled, cv2.TM_CCOEFF_NORMED)
+                _mn, mx, _ml, ml = cv2.minMaxLoc(res)
+                fx, fy = self.region.px_to_frame(win.origin_px[0] + ml[0] + tp1 / 2,
+                                                 win.origin_px[1] + ml[1] + tp1 / 2, -1)
+                hits.append((float(mx), fx, fy))
+        if not hits:
+            return None
+        hits.sort(reverse=True)
+        # z=0 确认
+        best = None
+        for _v, fx, fy in hits[: int(getattr(self.cfg, "cold_topk", 5))]:
+            got = self._fine_at(gray, (fx, fy), 120.0, 6)
+            if got is None:
+                continue
+            if best is None or got[0] > best[0]:
+                best = (got[0], got[2], got[3])
+        if best is None:
+            return None
+        timings["cold_tiles"] = (time.perf_counter() - timings.get("_cold_t0", time.perf_counter())) * 1000
+        return best
+
     def _relocate_in_region(
         self, gray: np.ndarray, timings: dict[str, float], t_start: float, spans: list[float]
     ) -> LocateResult:
         t0 = time.perf_counter()
+        if getattr(self.cfg, "cold_start", "sweep") == "tiles" and self._last is None:
+            timings["_cold_t0"] = time.perf_counter()
+            try:
+                cold = self._cold_tiles(gray, timings)
+            except Exception:
+                cold = None
+            if cold is not None and cold[0] >= getattr(self.cfg, "cold_confidence_min", 0.80):
+                timings["total"] = (time.perf_counter() - t_start) * 1000
+                self._accept(cold[1], cold[2], cold[0], 120.0)
+                self.mode = "tracking"
+                self._stats["hits"] += 1
+                return LocateResult(cold[1], cold[2], self.region.id, 120.0, cold[0], 0.0, "hit", timings, {})
         coarse_results = self._coarse_search(gray, spans)
         timings["coarse"] = (time.perf_counter() - t0) * 1000
         if not coarse_results:
