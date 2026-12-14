@@ -36,6 +36,7 @@ EVENTS: dict[str, tuple[str, str]] = {
     "map.region_probe": ("info", "region, enabled, zoom_range"),
     "locate.hit": ("debug", "conf, margin, dt_ms"),
     "locate.hold": ("debug", "reason, conf"),
+    "locate.cold_failed": ("error", "error"),
     "locate.no_texture": ("debug", "std, coverage"),
     "locate.suspect_jump": ("warn", "from, to, conf"),
     "locate.jump_accepted": ("info", "from, to, conf"),

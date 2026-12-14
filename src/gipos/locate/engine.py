@@ -133,6 +133,7 @@ class Locator:
         self.mask = mask if mask is not None else self._geometric_mask()
         self.coarse: CanvasImage | None = None
         self._last: tuple[float, float, float] | None = None  # x, y, ts_mono
+        self._rgb: np.ndarray | None = None
         self._pending_jump: tuple[float, float, float, int] | None = None
         self._regime: float | None = None
         self._regime_streak = 0
@@ -180,6 +181,7 @@ class Locator:
         """一帧 → 一次定位结果。有历史位置时走跟踪态（只跑精层）。"""
         timings: dict[str, float] = {}
         t_start = time.perf_counter()
+        self._rgb = rgb
         gray = to_gray(rgb)
         mask = self.mask
         if getattr(self.cfg, "use_ui_mask", True) and getattr(rgb, "ndim", 2) == 3 and rgb.shape[2] >= 3:
@@ -328,7 +330,7 @@ class Locator:
             self.log.emit("source.region_switch", **{"from": current.id, "to": best.region, "ncc": round(best.confidence, 3), "reason": "cold"})
         return best
 
-    def _cold_tiles(self, gray: np.ndarray, timings: dict[str, float]):
+    def _cold_tiles(self, gray: np.ndarray, timings: dict[str, float], t_start: float):
         """离线参考分块冷启动：z=-4 陆地过滤 → z=-1 OpenCV 分块匹配 → top-k。"""
         import cv2
 
@@ -424,9 +426,11 @@ class Locator:
         if getattr(self.cfg, "cold_start", "sweep") == "tiles":
             timings["_cold_t0"] = (time.perf_counter() - t_start) * 1000
             try:
-                cold = self._cold_tiles(gray, timings)
-            except Exception:
+                cold = self._cold_tiles(gray, timings, t_start)
+            except Exception as exc:  # 冷启动失败不应静默：记录后回落全域粗搜
                 cold = None
+                if self.log is not None:
+                    self.log.emit("locate.cold_failed", error=f"{type(exc).__name__}: {exc}")
             if cold is not None and cold[0] >= getattr(self.cfg, "cold_confidence_min", 0.80):
                 timings["total"] = (time.perf_counter() - t_start) * 1000
                 self._accept(cold[1], cold[2], cold[0], 120.0)
@@ -646,16 +650,57 @@ class Locator:
                 and float(np.hypot(v[2] - best[2], v[3] - best[3])) > self.cfg.agree_m
             ]
             if others:
-                timings["ambiguous"] = 1.0
-                if ambiguous is not None:
-                    ambiguous["flag"] = True
-                if self.log is not None:
-                    self.log.emit(
-                        "locate.region_ambiguous",
-                        scores=f"{best[0]:.3f}/{others[0][0]:.3f}",
-                    )
-                return None
+                # 颜色决胜：灰度的前两名几乎同分时，用色度做独立证据
+                better = self._color_tiebreak(gray, best, others[0])
+                if better is not None:
+                    best = better
+                    others = []
+                if others:
+                    timings["ambiguous"] = 1.0
+                    if ambiguous is not None:
+                        ambiguous["flag"] = True
+                    if self.log is not None:
+                        self.log.emit(
+                            "locate.region_ambiguous",
+                            scores=f"{best[0]:.3f}/{others[0][0]:.3f}",
+                        )
+                    return None
         return best
+
+    def _color_tiebreak(self, gray, best, other):
+        """灰度前两名几乎同分时，用色度 NCC 决胜；差距不够大就返回 None（保持歧义）。
+
+        依据：色度 r/(r+g+b) 对整体明暗/调色不敏感，但对"红屋顶 vs 绿地 vs 水面"敏感。
+        """
+        if self._rgb is None:
+            return None
+        try:
+            from ..maps.canvas import build_window_rgb, chroma
+
+            span = 120.0
+            z = self.z_fine_for(span)
+            tp = template_px(span, z)
+            tpl = np.stack([resize_for_match(np.asarray(self._rgb)[:, :, c].astype(np.float32), tp, tp) for c in range(3)], axis=2)
+            tpl_c = chroma(tpl)
+            base = getattr(self, "_frame_mask", None)
+            mask = resize_mask(base if base is not None else self.mask, tp, tp).astype(np.float32)
+            half = tp // 2 + 30
+            scores = []
+            for cand in (best, other):
+                win, _origin = build_window_rgb(self.region, self.provider, z, (cand[2], cand[3]), half, timeout=0.8)
+                if win.shape[0] <= tp or win.shape[1] <= tp:
+                    return None
+                cw = chroma(win)
+                s = sum(float(ncc_map(cw[:, :, i], tpl_c[:, :, i], mask=mask, min_std=0.001)[0].max()) for i in range(2)) / 2.0
+                scores.append(s)
+            if scores[0] - scores[1] >= 0.10:
+                return best
+            if scores[1] - scores[0] >= 0.10:
+                self._stats["hits"] += 0
+                return other
+        except Exception:
+            return None
+        return None
 
     # ---- 多层判别（FR-14） ----
 

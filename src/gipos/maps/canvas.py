@@ -199,3 +199,56 @@ def crop_window(canvas: CanvasImage, center_px: tuple[float, float], half: int) 
         canvas.valid[row0:row1, col0:col1],
         (canvas.origin_px[0] + col0, canvas.origin_px[1] + row0),
     )
+
+
+def build_window_rgb(
+    region: Region,
+    provider,
+    z: int,
+    center: tuple[float, float],
+    half_px: int,
+    *,
+    timeout: float = 3.0,
+) -> tuple[np.ndarray, tuple[float, float]]:
+    """彩色版局部窗口（仅用于颜色决胜）：返回 (HxWx3 float32, origin_px)。
+
+    灰度窗口仍然走 build_window；这里只在 margin 很薄时才调用，成本可控。
+    """
+    native_z = max(z, min(region.zoom_range))
+    factor = int(2 ** (native_z - z))
+    cx, cy = region.frame_to_px(center[0], center[1], native_z)
+    side = 2 * half_px * factor + 1
+    tx0 = int(math.floor((cx - side / 2) / TILE_SIZE))
+    tx1 = int(math.floor((cx + side / 2) / TILE_SIZE))
+    ty0 = int(math.floor((cy - side / 2) / TILE_SIZE))
+    ty1 = int(math.floor((cy + side / 2) / TILE_SIZE))
+    cols = (tx1 - tx0 + 1) * TILE_SIZE // factor
+    rows = (ty1 - ty0 + 1) * TILE_SIZE // factor
+    buf = np.zeros((rows, cols, 3), dtype=np.float32)
+    for ty in range(ty0, ty1 + 1):
+        for tx in range(tx0, tx1 + 1):
+            try:
+                tile = provider.tile_blocking(region.id, native_z, tx, ty, timeout=timeout)
+            except Exception:
+                continue
+            small = np.stack([_downsample(tile[:, :, c].astype(np.float32), factor) for c in range(3)], axis=2)
+            r0 = (ty - ty0) * (TILE_SIZE // factor)
+            c0 = (tx - tx0) * (TILE_SIZE // factor)
+            buf[r0 : r0 + small.shape[0], c0 : c0 + small.shape[1]] = small
+    origin = (tx0 * (TILE_SIZE // factor) + 0.5, ty0 * (TILE_SIZE // factor) + 0.5)
+    side_z = side // factor
+    cx_z = (cx - (tx0 * TILE_SIZE + 0.5)) / factor + 0.5
+    cy_z = (cy - (ty0 * TILE_SIZE + 0.5)) / factor + 0.5
+    row0 = int(round(cy_z - side_z / 2.0))
+    col0 = int(round(cx_z - side_z / 2.0))
+    row0 = max(0, min(row0, max(0, buf.shape[0] - side_z)))
+    col0 = max(0, min(col0, max(0, buf.shape[1] - side_z)))
+    crop = buf[row0 : row0 + side_z, col0 : col0 + side_z].copy()
+    return crop, (origin[0] + col0, origin[1] + row0)
+
+
+def chroma(rgb: np.ndarray) -> np.ndarray:
+    """色度归一化 r/(r+g+b), g/(r+g+b)：对整体明暗/色调变化不敏感。"""
+    arr = np.asarray(rgb, dtype=np.float32)
+    s = arr.sum(axis=2) + 1e-3
+    return np.stack([arr[:, :, 0] / s, arr[:, :, 1] / s], axis=2)
