@@ -410,6 +410,16 @@ _SCHEMA: dict[str, dict[str, _Spec]] = {
         "publish_interval_s": _Spec(1.0, _float(0.1, 60.0)),
         "mask_adaptive": _Spec(False, _bool()),
         "match_backend": _Spec("auto", _str(("auto", "numpy", "opencv"))),
+        "use_ui_mask": _Spec(True, _bool()),
+        "match_min_std": _Spec(2.0, _float(0.0, 255.0)),
+        "z_fine_city": _Spec(0, _int(-6, 4)),
+        "city_span_max": _Spec(180.0, _float(1.0, 5000.0)),
+        "z_coarse_city": _Spec(-3, _int(-6, 4)),
+        "cold_start": _Spec("sweep", _str(("sweep", "tiles"))),
+        "ref_dir": _Spec("var/tiles-ref", _str(None)),
+        "land_cache": _Spec("var/ref/land_z-4.npz", _str(None)),
+        "cold_tile_px": _Spec(3000, _int(256, 6000)),
+        "cold_topk": _Spec(5, _int(1, 20)),
     },
 }
 

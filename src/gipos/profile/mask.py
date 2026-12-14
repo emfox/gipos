@@ -305,16 +305,39 @@ def ui_mask_with_library(
         y1, x1 = min(h, y0 + tm.shape[0]), min(w, x0 + tm.shape[1])
         patch = tm[: y1 - y0, : x1 - x0]
         valid[y0:y1, x0:x1] = ~patch
+
     # 箭头最后处理：图标模板的窗口可能覆盖到箭头，不能让它把箭头重新"变回有效"
     arrow = arrow_mask(rgb)
     if arrow.any():
         valid &= ~_dilate(arrow, 1)
-    # 指北针 N：位置固定，直接按固定框挖（用户指定）
+    # 指北针 N：位置固定，但用**字母形状**的掩膜（不是矩形框）
     h, w = valid.shape
-    cy0, cy1 = int(compass_box[2] * h), int(compass_box[3] * h)
-    cx0, cx1 = int(compass_box[0] * w), int(compass_box[1] * w)
-    valid[cy0:cy1, cx0:cx1] = False
+    n_mask = _compass_letter_mask()
+    if n_mask is not None:
+        cy = int(round(0.095 * h))
+        cx = int(round(0.475 * w))
+        half = n_mask.shape[0] // 2
+        y0, x0 = cy - half, cx - half
+        y1, x1 = y0 + n_mask.shape[0], x0 + n_mask.shape[1]
+        vy0, vx0 = max(0, y0), max(0, x0)
+        vy1, vx1 = min(h, y1), min(w, x1)
+        if vy1 > vy0 and vx1 > vx0:
+            sub = n_mask[vy0 - y0 : vy1 - y0, vx0 - x0 : vx1 - x0]
+            valid[vy0:vy1, vx0:vx1] &= ~sub
     return valid
+
+
+def _compass_letter_mask() -> np.ndarray | None:
+    """读 assets/ui-icons/compass_n.mask.png（N 的字母形状，固定位置套用）。"""
+    from pathlib import Path
+
+    from ..maps.tiles import decode_image
+
+    p = Path(__file__).resolve().parents[3] / "assets" / "ui-icons" / "compass_n.mask.png"
+    if not p.exists():
+        return None
+    m = decode_image(p.read_bytes())[:, :, 0] > 127
+    return m if m.any() else None
 
 
 def _erode(mask: np.ndarray, px: int) -> np.ndarray:
