@@ -117,6 +117,17 @@ def build_canvas(
         tx0 * (TILE_SIZE // factor) + 0.5,
         ty0 * (TILE_SIZE // factor) + 0.5,
     )
+    # 裁到有效内容的 bbox：外面那些黑区只是"地图没画到的地方"，
+    # 占着 80% 的像素会让 NCC 的 FFT 白算（origin 跟着平移，坐标不受影响）
+    if valid.any():
+        rr = np.where(valid.any(axis=1))[0]
+        cc = np.where(valid.any(axis=0))[0]
+        r0, r1 = int(rr[0]), int(rr[-1]) + 1
+        c0, c1 = int(cc[0]), int(cc[-1]) + 1
+        if (r1 - r0) * (c1 - c0) < image.size:
+            image = image[r0:r1, c0:c1]
+            valid = valid[r0:r1, c0:c1]
+            origin = (origin[0] + c0, origin[1] + r0)
     if blank and log is not None:
         log.emit("map.tile_blank", z=z, count=blank)
     return CanvasImage(region.id, z, image, valid, origin, total, ok, blank)
