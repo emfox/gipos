@@ -494,6 +494,9 @@ class Locator:
             subs = sorted(x for x in base.glob("*") if x.is_dir()) if base.exists() else []
             if not subs:
                 return None
+            # 只有该图层真的有参考包时才用离线；否则返回 None 让调用方回落网络 provider
+            if not (subs[0] / region.id).is_dir():
+                return None
             # OfflineTileProvider 的 cache_path 会自动拼上 region.id → root 应为 epoch 目录
             root = str(subs[0])
             self._ref_cache[region.id] = OfflineTileProvider({region.id: region}, root, level_offset=13,
