@@ -306,6 +306,24 @@ class Locator:
             if rid == current.id or not region.enabled or tried >= limit - 1:
                 continue
             tried += 1
+            if getattr(self.cfg, "cold_start", "sweep") == "tiles":
+                # 用离线参考探测该图层（不建 z_sweep 画布：那要 50–80 秒）
+                saved_region = self.region
+                self.region = region
+                try:
+                    got = (self._cold_tiles(gray, timings, t_start) if region.id == "teyvat"
+                           else self._cold_underground(gray, timings))
+                except Exception:
+                    got = None
+                finally:
+                    self.region = saved_region
+                thresh = (getattr(self.cfg, "cold_confidence_min", 0.60) if region.id == "teyvat"
+                          else getattr(self.cfg, "cold_confidence_min", 0.70))
+                if got is not None and got[0] >= thresh:
+                    alt = LocateResult(got[1], got[2], region.id, 120.0, got[0], 0.0, "hit", timings, {})
+                    if best is None or alt.confidence > best.confidence:
+                        best = alt
+                continue
             try:
                 self.prepare(rid)
             except Exception:
@@ -327,6 +345,101 @@ class Locator:
         if self.log is not None:
             self.log.emit("source.region_switch", **{"from": current.id, "to": best.region, "ncc": round(best.confidence, 3), "reason": "cold"})
         return best
+
+    def _ref_for(self, region):
+        """取该图层的离线参考包（<ref_dir>/<epoch>/<region_id> 优先，回退共用）。"""
+        from pathlib import Path
+
+        from ..maps.offline import OfflineTileProvider
+
+        if getattr(self, "_ref_cache", None) is None:
+            self._ref_cache = {}
+        if self._ref_cache.get(region.id) is None:
+            base = Path(getattr(self.cfg, "ref_dir", "var/tiles-ref"))
+            subs = sorted(x for x in base.glob("*") if x.is_dir()) if base.exists() else []
+            if not subs:
+                return None
+            per = subs[0] / region.id
+            root = str(per if (per / "z-1").exists() else subs[0])
+            self._ref_cache[region.id] = OfflineTileProvider({region.id: region}, root, level_offset=13, log=None)
+        return self._ref_cache[region.id]
+
+    def _canvas_at(self, region, z: int):
+        from ..maps.canvas import build_canvas
+
+        if getattr(self, "_cold_canvases", None) is None:
+            self._cold_canvases = {}
+        key = (region.id, z)
+        if key not in self._cold_canvases:
+            ref = self._ref_for(region)
+            try:
+                self._cold_canvases[key] = build_canvas(region, ref, z, timeout=0.5, log=None) if ref else None
+            except Exception:
+                self._cold_canvases[key] = None
+        return self._cold_canvases[key]
+
+    def _cold_underground(self, gray: np.ndarray, timings: dict[str, float]):
+        """地下等非主图层：离线参考整图搜索，取 max(灰度, 灰度局部归一化, 色度)。"""
+        import cv2
+
+        from ..maps.canvas import build_canvas_rgb, chroma
+
+        span = float((self.region.span_candidates or [120.0])[0])
+        z = -3
+        tp = template_px(span, z)
+        canvas = self._canvas_at(self.region, z)
+        if canvas is None or canvas.image.shape[0] <= tp:
+            return None
+        base = getattr(self, "_frame_mask", None)
+        mm = resize_mask(base if base is not None else self.mask, tp, tp).astype(np.float32)
+        if not (mm > 0).any():
+            return None
+
+        def locnorm(a, sig=8.0):
+            a = np.asarray(a, dtype=np.float32)
+            b = cv2.GaussianBlur(a, (0, 0), sig)
+            hp = a - b
+            return hp / (cv2.GaussianBlur(np.abs(hp), (0, 0), sig * 2) + 3.0)
+
+        scored = []
+        sc, _ = ncc_map(canvas.image, resize_for_match(gray, tp, tp), mask=mm, min_std=1.0)
+        scored.append(("gray", sc, canvas.origin_px))
+        sc2, _ = ncc_map(locnorm(canvas.image), resize_for_match(locnorm(gray), tp, tp), mask=mm, min_std=0.01)
+        scored.append(("locnorm", sc2, canvas.origin_px))
+        if self._rgb is not None:
+            try:
+                ref = self._ref_for(self.region)
+                rgb_canvas, rgb_origin = build_canvas_rgb(self.region, ref, z, timeout=0.5, log=None)
+                tpl_c = chroma(np.stack([resize_for_match(np.asarray(self._rgb)[:, :, c].astype(np.float32), tp, tp)
+                                         for c in range(3)], axis=2))
+                cw = chroma(rgb_canvas)
+                acc = None
+                for i in range(2):
+                    part = ncc_map(cw[:, :, i], tpl_c[:, :, i], mask=mm, min_std=0.0005)[0]
+                    acc = part if acc is None else acc + part
+                scored.append(("chroma", acc / 2.0, rgb_origin))
+            except Exception:
+                pass
+
+        best = None
+        for name, scm, origin in scored:
+            peaks = top_k(scm, k=2, min_distance=tp // 2)
+            if not peaks:
+                continue
+            v, (r, c) = peaks[0]
+            v2 = float(peaks[1][0]) if len(peaks) > 1 else 0.0
+            fx, fy = self.region.px_to_frame(origin[0] + c + tp / 2, origin[1] + r + tp / 2, z)
+            cand = (float(v), float(fx), float(fy), name, v2)
+            if best is None or cand[0] > best[0]:
+                best = cand
+        if best is None:
+            return None
+        ratio = best[0] / max(1e-6, best[4])
+        timings["cold_mode"] = best[3]
+        timings["cold_ratio"] = round(ratio, 2)
+        if ratio < float(getattr(self.cfg, "cold_margin_ratio", 1.8)):
+            return None
+        return (best[0], best[1], best[2])
 
     def _cold_tiles(self, gray: np.ndarray, timings: dict[str, float]):
         """离线参考分块冷启动：z=-4 陆地过滤 → z=-1 OpenCV 分块匹配 → top-k。"""
