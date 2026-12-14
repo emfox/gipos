@@ -48,6 +48,13 @@ class GenshinSource:
         self._thread: threading.Thread | None = None
         self._publish: Callable[[Position], None] | None = None
         self._locator = Locator(region, self.tiles, profile, cfg, log=log, mask=mask, backend=backend)
+        # 上次成功图层记忆：切换图层后写盘，下次启动直接用，省掉先试错图层的时间
+        try:
+            from pathlib import Path
+
+            self._locator.region_memo_path = str(Path("var/geo/last_region.txt"))
+        except Exception:
+            pass
         self.state = "waiting_window"
         self.last_result: LocateResult | None = None
         self.last_publish: tuple[float, float, float, bool] | None = None  # x, y, ts_mono, stale

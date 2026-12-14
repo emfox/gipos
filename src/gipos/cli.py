@@ -283,14 +283,20 @@ def _build_genshin_source(cfg: Config, log: EventLog, tile_pack: str | None = No
             f"region table not found: {table_path} — run `gipos calibrate --geo` first"
         )
     table, regions = load_regions_json(table_path)
-    wanted = cfg.source.region_lock or profile.region_default
+    # 上次成功定位的图层记忆（省掉每次启动先试错图层的时间）
+    memo = geo_dir / "last_region.txt"
+    memo_id = memo.read_text(encoding="utf-8").strip() if memo.exists() else ""
+    wanted = cfg.source.region_lock or memo_id or profile.region_default
     by_id = {r.id: r for r in regions}
     region = by_id.get(wanted)
     if region is None:
         usable = [r.id for r in regions if r.enabled]
         raise ConfigError(f"region {wanted!r} not in table; available: {usable}")
     if not region.enabled:
-        raise ConfigError(f"region {wanted!r} is disabled (no tiles); pick another or re-run calibrate --geo")
+        wanted = profile.region_default
+        region = by_id.get(wanted)
+        if region is None or not region.enabled:
+            raise ConfigError(f"region {wanted!r} is disabled (no tiles); pick another or re-run calibrate --geo")
 
     mask_path = Path(profile.dir or ".") / profile.mask_path
     if mask_path.exists():

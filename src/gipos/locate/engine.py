@@ -134,6 +134,7 @@ class Locator:
         self.coarse: CanvasImage | None = None
         self._last: tuple[float, float, float] | None = None  # x, y, ts_mono
         self._rgb: np.ndarray | None = None                   # 当前彩色帧（色度步骤用）
+        self.region_memo_path: str | None = None              # 上次成功图层记忆（CLI 注入）
         self._ref_cache: dict = {}
         self._cold_canvases: dict = {}
         self._pending_jump: tuple[float, float, float, int] | None = None
@@ -362,6 +363,15 @@ class Locator:
             except Exception:
                 pass
             return None
+        # 真正切到命中的图层，否则下一帧又会从原图层重来（实测每帧 7–10 秒）
+        target = self.regions.get(best.region)
+        if target is not None and target.id != current.id:
+            self.region = target
+            self.coarse = None
+            self._last = None
+            span = float((getattr(target, "cold", None) or {}).get("span", 120.0))
+            self._accept(best.x, best.y, best.confidence, span)
+            self.mode = "tracking"
         if self.log is not None:
             self.log.emit("source.region_switch", **{"from": current.id, "to": best.region, "ncc": round(best.confidence, 3), "reason": "cold"})
         return best
@@ -762,6 +772,13 @@ class Locator:
         self._last = (x, y, time.monotonic())
         self._last_span = span
         self._track_failures = 0
+        if self.region_memo_path:
+            from pathlib import Path
+
+            try:
+                Path(self.region_memo_path).write_text(self.region.id, encoding="utf-8")
+            except Exception:
+                pass
 
     def _on_hold(self) -> None:
         """记录一次"没发新位置"。有历史位置时累计失败，够数就转重定位。"""
