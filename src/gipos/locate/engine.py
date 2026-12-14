@@ -791,6 +791,9 @@ class Locator:
         threshold = getattr(self.cfg, "track_fail_to_relocate", 3)
         if self._track_failures >= threshold and self.mode != "relocating":
             self.mode = "relocating"
+            # 跟丢后按"冷启动"重来：这样重定位才会尝试其它图层（传送回地表时需要），
+            # 也不会被跳变门挡住（那是给"同一图层内瞬移"用的另一套假设）
+            self._last = None
             if self.log is not None:
                 self.log.emit("locate.relocate", reason="track_fail")
 

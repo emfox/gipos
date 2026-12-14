@@ -193,7 +193,7 @@ class GenshinSource:
         self._seq += 1
         pos = Position(
             frame=self.frame,
-            region=self.region.id,
+            region=self._locator.region.id,
             x=x,
             y=y,
             confidence=conf,
