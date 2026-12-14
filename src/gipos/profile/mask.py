@@ -310,20 +310,12 @@ def ui_mask_with_library(
     arrow = arrow_mask(rgb)
     if arrow.any():
         valid &= ~_dilate(arrow, 1)
-    # 指北针 N：位置固定，但用**字母形状**的掩膜（不是矩形框）
-    h, w = valid.shape
-    n_mask = _compass_letter_mask()
-    if n_mask is not None:
-        cy = int(round(0.095 * h))
-        cx = int(round(0.475 * w))
-        half = n_mask.shape[0] // 2
-        y0, x0 = cy - half, cx - half
-        y1, x1 = y0 + n_mask.shape[0], x0 + n_mask.shape[1]
-        vy0, vx0 = max(0, y0), max(0, x0)
-        vy1, vx1 = min(h, y1), min(w, x1)
-        if vy1 > vy0 and vx1 > vx0:
-            sub = n_mask[vy0 - y0 : vy1 - y0, vx0 - x0 : vx1 - x0]
-            valid[vy0:vy1, vx0:vx1] &= ~sub
+    # 指北针 N：位置固定，用**贴住字母的紧框**（实测字母 bbox 约 23×27，中心在 ROI 中心上方 118px）
+    # 实测（ROI 291，中心 145,145）：N 的 bbox 行 20..45、列 133..155 → 中心相对偏移 (dy=-112, dx=-1)
+    cy0, cx0 = h // 2, w // 2
+    y0n, y1n = max(0, cy0 - 126), min(h, cy0 - 99)
+    x0n, x1n = max(0, cx0 - 13), min(w, cx0 + 11)
+    valid[y0n:y1n, x0n:x1n] = False
     return valid
 
 
