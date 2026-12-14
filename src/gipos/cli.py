@@ -342,6 +342,7 @@ def _build_genshin_source(cfg: Config, log: EventLog, tile_pack: str | None = No
         backend=cfg.locate.match_backend,
         frame=cfg.source.frame,
         map_provider=tiles,
+        regions=regions,   # 全部图层：换层（地表↔地下等）必须有完整列表
     )
 
 

@@ -34,6 +34,7 @@ class GenshinSource:
         backend: str = "auto",
         frame: str = "genshin-map",
         map_provider=None,
+        regions=None,
     ) -> None:
         self.profile = profile
         self.region = region
@@ -47,7 +48,8 @@ class GenshinSource:
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._publish: Callable[[Position], None] | None = None
-        self._locator = Locator(region, self.tiles, profile, cfg, log=log, mask=mask, backend=backend)
+        self._locator = Locator(region, self.tiles, profile, cfg, log=log, mask=mask, backend=backend,
+                                regions=list(regions.values()) if isinstance(regions, dict) else regions)
         # 上次成功图层记忆：切换图层后写盘，下次启动直接用，省掉先试错图层的时间
         try:
             from pathlib import Path
@@ -86,13 +88,8 @@ class GenshinSource:
     # ---- 主循环 ----
 
     def _run(self) -> None:
-        try:
-            self.provider.open(self.profile)
-            self._set_state("capturing")
-        except CaptureError as exc:
-            self.last_error = exc.message
-            self._set_state("waiting_window")
-            return
+        # 先准备地图画布（可能要几十秒），再打开采集：
+        # 反过来会先 open 一个 X display，闲置几十秒后第一次抓帧就阻塞（真机实测只出 1 帧）
         try:
             self._set_state("checking")
             canvas = self._locator.prepare()
@@ -101,7 +98,13 @@ class GenshinSource:
         except MapError as exc:
             self.last_error = exc.message
             self._set_state("degraded")
-            self.provider.close()
+            return
+        try:
+            self.provider.open(self.profile)
+            self._set_state("capturing")
+        except CaptureError as exc:
+            self.last_error = exc.message
+            self._set_state("waiting_window")
             return
         self._set_state("locating")
 
@@ -122,11 +125,22 @@ class GenshinSource:
                     self._publish_stale()
                     self._set_state("degraded")
                     time.sleep(0.2)
+                    # 生成器在异常后已耗尽，必须重建，否则下一轮直接 StopIteration 退出循环
+                    frames = self.provider.frames()
                     continue
 
                 self._frames += 1
                 result = self._locator.locate(frame.image)
                 self.last_result = result
+                if self._log is not None:
+                    self._log.debug if False else None
+                try:
+                    if self.log is not None:
+                        self.log.emit("locate.frame", reason=result.reason,
+                                      conf=round(result.confidence, 3),
+                                      region=result.region)
+                except Exception:
+                    pass
 
                 if result.reason == "hit":
                     consecutive_failures = 0

@@ -173,3 +173,37 @@ class GenshinSourceTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class GenshinSourceRegionsTest(unittest.TestCase):
+    """守护进程路径必须把全部图层传给 Locator，否则换层（地表↔地下）无从发生。"""
+
+    def test_regions_forwarded_to_locator(self):
+        region = make_region()
+        # Region 是 frozen dataclass：用 replace 造一个不同 id 的
+        from dataclasses import replace
+
+        other = replace(region, id="otherlayer", site_key="otherlayer", code="otherlayer")
+        profile = make_profile()
+        cfg = LocateCfg(span_table_m=[360.0], z_sweep=-5, z_fine=-1, rotation_check="assume_fixed",
+                        use_ui_mask=False)
+        source = GenshinSource(
+            profile=profile,
+            region=region,
+            provider=FakeFrames([]),
+            cfg=cfg,
+            mask=minimap_mask(218),
+            backend="auto",
+            regions=[region, other],
+        )
+        ids = set(source._locator.regions)
+        self.assertIn(region.id, ids)
+        self.assertIn("otherlayer", ids, "换层需要完整图层列表")
+
+    def test_without_regions_only_default(self):
+        region = make_region()
+        cfg = LocateCfg(span_table_m=[360.0], z_sweep=-5, z_fine=-1, rotation_check="assume_fixed",
+                        use_ui_mask=False)
+        source = GenshinSource(profile=make_profile(), region=region, provider=FakeFrames([]),
+                               cfg=cfg, mask=minimap_mask(218), backend="auto")
+        self.assertEqual(set(source._locator.regions), {region.id})
