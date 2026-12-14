@@ -287,7 +287,13 @@ def match_icons(gray: np.ndarray, lib, *, threshold: float = 0.90, nms_px: int =
     return kept
 
 
-def ui_mask_with_library(rgb: np.ndarray, *, radius: float = 0.985, dilate_px: int = 2):
+def ui_mask_with_library(
+    rgb: np.ndarray,
+    *,
+    radius: float = 0.88,
+    dilate_px: int = 2,
+    compass_box: tuple[float, float, float, float] = (0.42, 0.53, 0.06, 0.15),
+):
     """颜色规则（第二版） + 箭头区域生长 + 图标模板替换。返回 bool（True=有效）。"""
     gray = rgb[:, :, 0] * 0.299 + rgb[:, :, 1] * 0.587 + rgb[:, :, 2] * 0.114
     valid = ui_mask(rgb, radius=radius, dilate_px=dilate_px)
@@ -303,6 +309,11 @@ def ui_mask_with_library(rgb: np.ndarray, *, radius: float = 0.985, dilate_px: i
     arrow = arrow_mask(rgb)
     if arrow.any():
         valid &= ~_dilate(arrow, 1)
+    # 指北针 N：位置固定，直接按固定框挖（用户指定）
+    h, w = valid.shape
+    cy0, cy1 = int(compass_box[2] * h), int(compass_box[3] * h)
+    cx0, cx1 = int(compass_box[0] * w), int(compass_box[1] * w)
+    valid[cy0:cy1, cx0:cx1] = False
     return valid
 
 
