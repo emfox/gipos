@@ -133,6 +133,9 @@ class Locator:
         self.mask = mask if mask is not None else self._geometric_mask()
         self.coarse: CanvasImage | None = None
         self._last: tuple[float, float, float] | None = None  # x, y, ts_mono
+        self._rgb: np.ndarray | None = None                   # 当前彩色帧（色度步骤用）
+        self._ref_cache: dict = {}
+        self._cold_canvases: dict = {}
         self._pending_jump: tuple[float, float, float, int] | None = None
         self._regime: float | None = None
         self._regime_streak = 0
@@ -180,6 +183,7 @@ class Locator:
         """一帧 → 一次定位结果。有历史位置时走跟踪态（只跑精层）。"""
         timings: dict[str, float] = {}
         t_start = time.perf_counter()
+        self._rgb = rgb
         gray = to_gray(rgb)
         mask = self.mask
         if getattr(self.cfg, "use_ui_mask", True) and getattr(rgb, "ndim", 2) == 3 and rgb.shape[2] >= 3:
@@ -346,6 +350,129 @@ class Locator:
             self.log.emit("source.region_switch", **{"from": current.id, "to": best.region, "ncc": round(best.confidence, 3), "reason": "cold"})
         return best
 
+    # ---- 冷启动：步骤模块化（按区域配置组合） ----
+
+    def _cold_cfg(self) -> dict:
+        """读该图层的冷启动流程配置（regions.json 的 cold 字段）。"""
+        cold = getattr(self.region, "cold", None) or {}
+        return {
+            "steps": list(cold.get("steps") or (["tiled_gray"] if self.region.id == "teyvat" else [])),
+            "span": float(cold.get("span") or 120.0),
+            "search_z": int(cold.get("search_z", -1)),
+            "confirm_z": cold.get("confirm_z", None),
+            "conf_min": float(cold.get("conf_min", 0.60)),
+            "ratio_min": float(cold.get("ratio_min", 1.0)),
+        }
+
+    def _cold_ctx(self, gray, conf):
+        from ..maps.canvas import build_canvas_rgb
+
+        tp = template_px(conf["span"], conf["search_z"])
+        ctx = {
+            "gray": gray, "conf": conf, "tp": tp, "z": conf["search_z"],
+            "canvas": self._canvas_at(self.region, conf["search_z"]),
+            "ref": self._ref_for(self.region),
+            "rgb_canvas": None,
+        }
+        base = getattr(self, "_frame_mask", None)
+        ctx["mask"] = resize_mask(base if base is not None else self.mask, tp, tp).astype(np.float32)
+        return ctx
+
+    # 每个步骤：ctx → [(score, x, y, 步骤名, 次峰)]
+
+    def _step_canvas_gray(self, ctx):
+        c = ctx["canvas"]
+        if c is None or c.image.shape[0] <= ctx["tp"]:
+            return []
+        sc, _ = ncc_map(c.image, resize_for_match(ctx["gray"], ctx["tp"], ctx["tp"]), mask=ctx["mask"], min_std=1.0)
+        return self._peaks(sc, c.origin_px, ctx, "canvas_gray")
+
+    def _step_canvas_locnorm(self, ctx):
+        import cv2
+
+        c = ctx["canvas"]
+        if c is None or c.image.shape[0] <= ctx["tp"]:
+            return []
+
+        def locnorm(a, sig=8.0):
+            a = np.asarray(a, dtype=np.float32)
+            b = cv2.GaussianBlur(a, (0, 0), sig)
+            hp = a - b
+            return hp / (cv2.GaussianBlur(np.abs(hp), (0, 0), sig * 2) + 3.0)
+
+        sc, _ = ncc_map(locnorm(c.image), resize_for_match(locnorm(ctx["gray"]), ctx["tp"], ctx["tp"]),
+                        mask=ctx["mask"], min_std=0.01)
+        return self._peaks(sc, c.origin_px, ctx, "canvas_locnorm")
+
+    def _step_canvas_chroma(self, ctx):
+        from ..maps.canvas import build_canvas_rgb, chroma
+
+        if self._rgb is None or ctx["ref"] is None:
+            return []
+        try:
+            if ctx["rgb_canvas"] is None:
+                ctx["rgb_canvas"] = build_canvas_rgb(self.region, ctx["ref"], ctx["z"], timeout=0.5, log=None)
+            rgb_canvas, origin = ctx["rgb_canvas"]
+            tp = ctx["tp"]
+            tpl_c = chroma(np.stack([resize_for_match(np.asarray(self._rgb)[:, :, c].astype(np.float32), tp, tp)
+                                     for c in range(3)], axis=2))
+            cw = chroma(rgb_canvas)
+            acc = None
+            for i in range(2):
+                part = ncc_map(cw[:, :, i], tpl_c[:, :, i], mask=ctx["mask"], min_std=0.0005)[0]
+                acc = part if acc is None else acc + part
+            return self._peaks(acc / 2.0, origin, ctx, "canvas_chroma")
+        except Exception:
+            return []
+
+    def _peaks(self, sc, origin, ctx, name):
+        tp = ctx["tp"]
+        peaks = top_k(sc, k=2, min_distance=tp // 2)
+        if not peaks:
+            return []
+        v, (r, c) = peaks[0]
+        v2 = float(peaks[1][0]) if len(peaks) > 1 else 0.0
+        fx, fy = self.region.px_to_frame(origin[0] + c + tp / 2, origin[1] + r + tp / 2, ctx["z"])
+        return [(float(v), float(fx), float(fy), name, v2)]
+
+    def _step_tiled_gray(self, ctx):
+        out = self._cold_tiles(ctx["gray"], {})
+        if out is None:
+            return []
+        return [(float(out[0]), float(out[1]), float(out[2]), "gated", 0.0)]
+
+    def _cold_start(self, gray, timings):
+        conf = self._cold_cfg()
+        if not conf["steps"]:
+            return None
+        steps = {"canvas_gray": self._step_canvas_gray, "canvas_locnorm": self._step_canvas_locnorm,
+                 "canvas_chroma": self._step_canvas_chroma, "tiled_gray": self._step_tiled_gray}
+        ctx = self._cold_ctx(gray, conf)
+        cands = []
+        for name in conf["steps"]:
+            fn = steps.get(name)
+            if fn is None:
+                continue
+            cands.extend(fn(ctx))
+        if not cands:
+            return None
+        cands.sort(reverse=True)
+        best = cands[0]
+        ratio = best[0] / max(1e-6, best[4])
+        timings["cold_step"] = best[3]
+        timings["cold_ratio"] = round(ratio, 2)
+        timings["cold_span"] = conf["span"]
+        timings["cold_z"] = conf["search_z"]
+        if best[0] < conf["conf_min"] or ratio < conf["ratio_min"]:
+            return None
+        # 可选：更细层级确认
+        if conf["confirm_z"] is not None:
+            got = self._fine_at(gray, (best[1], best[2]), conf["span"], 6,
+                                z_override=conf["confirm_z"], provider=ctx["ref"])
+            if got is not None and got[0] >= best[0] - 0.05:
+                return (got[0], got[2], got[3])
+        return (best[0], best[1], best[2])
+
     def _ref_for(self, region):
         """取该图层的离线参考包（<ref_dir>/<epoch>/<region_id> 优先，回退共用）。"""
         from pathlib import Path
@@ -359,9 +486,10 @@ class Locator:
             subs = sorted(x for x in base.glob("*") if x.is_dir()) if base.exists() else []
             if not subs:
                 return None
-            per = subs[0] / region.id
-            root = str(per if per.is_dir() and any(per.glob("z*")) else subs[0])
-            self._ref_cache[region.id] = OfflineTileProvider({region.id: region}, root, level_offset=13, log=None)
+            # OfflineTileProvider 的 cache_path 会自动拼上 region.id → root 应为 epoch 目录
+            root = str(subs[0])
+            self._ref_cache[region.id] = OfflineTileProvider({region.id: region}, root, level_offset=13,
+                                                             epoch="", log=None)
         return self._ref_cache[region.id]
 
     def _canvas_at(self, region, z: int):
@@ -539,10 +667,10 @@ class Locator:
         if getattr(self.cfg, "cold_start", "sweep") == "tiles":
             timings["_cold_t0"] = (time.perf_counter() - t_start) * 1000
             try:
-                cold = self._cold_tiles(gray, timings)
+                cold = self._cold_start(gray, timings)
             except Exception:
                 cold = None
-            if cold is not None and cold[0] >= getattr(self.cfg, "cold_confidence_min", 0.80):
+            if cold is not None and cold[0] >= self._cold_cfg()["conf_min"]:
                 timings["total"] = (time.perf_counter() - t_start) * 1000
                 self._accept(cold[1], cold[2], cold[0], 120.0)
                 self.mode = "tracking"

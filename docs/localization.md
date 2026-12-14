@@ -367,3 +367,58 @@ mask_adaptive        = false
 | 抖动 | 静止 10 min | 相邻发布位移 p95 ≤ 2 m、max ≤ 10 m；发布次数 ≤ 600 |
 | 性能 | 500 帧跟踪态回放 | p95 ≤ 120 ms；重定位帧 ≤ 400 ms |
 | FR-11 | `pytest -m e2e`（E2E-1..4，见 testing.md §4.1） | 全绿 |
+
+## 13. 冷启动流程：按图层配置的步骤模块
+
+不同图层的**视野（span）、缩放层级（z）、渲染风格**都不同，所以冷启动不是一套固定流程，
+而是"步骤组合 + 参数"，由 `var/geo/regions.json` 的 `cold` 字段逐图层指定。
+
+### 13.1 配置格式
+
+```json
+"cold": {
+  "steps": ["canvas_gray", "canvas_locnorm", "canvas_chroma"],
+  "span": 1090.0,
+  "search_z": -3,
+  "confirm_z": 0,
+  "conf_min": 0.70,
+  "ratio_min": 1.8
+}
+```
+
+| 字段 | 含义 |
+|---|---|
+| `steps` | 依次执行的搜索步骤（见下表），候选合并后取最高分 |
+| `span` | 该图层小地图的视野（米）——**逐图层不同**：地表 120、层岩地下 1090 |
+| `search_z` | 冷启动搜索层级（模板落在 110–280 px 最好） |
+| `confirm_z` | 可选，命中后在更细层级做一次精确认 |
+| `conf_min` | 绝对置信度门槛 |
+| `ratio_min` | **峰/次峰比值**门槛（比绝对分数更稳，地下靠它拒掉近似区域） |
+
+### 13.2 可用步骤
+
+| 步骤 | 做什么 | 适用 |
+|---|---|---|
+| `tiled_gray` | z=-4 陆地过滤 → z=-1 分块滑窗 → top-k → 精确认 | 地表（视野小、模板 80 px，必须分块才快） |
+| `canvas_gray` | 按 `span` 选层级建整图画布，一次 FFT | 通用 |
+| `canvas_locnorm` | 同上去掉局部明暗（σ=8 局部对比度归一化） | 3D 渲染 vs 平面插画差异大的图层 |
+| `canvas_chroma` | 色度 `r/(r+g+b), g/(r+g+b)` 的 NCC | 色彩构成稳定、亮度不一致的图层 |
+
+### 13.3 实测（真机，2026-12）
+
+| 图层 | steps | span | 命中 | conf | 耗时 |
+|---|---|---|---|---|---|
+| teyvat（蒙德城） | `tiled_gray` | 120 m | ✔ | 0.817 | 5–8 s |
+| chasm_underground（新位置） | `canvas_gray/locnorm/chroma` | 1090 m | ✔ | 0.772 | 4.8 s |
+| chasm_underground（地下水泽） | 同上 | 1090 m | ✔ | 0.903 | 4.6 s |
+
+> 地下小地图是**拉远 9 倍**的视野（1090 m ≈ 120 m × 9），按 120 m 找必然失败——
+> 这是早期"地下怎么都匹配不上"的根因。
+
+### 13.4 参考包与清单
+
+- 参考包：`var/tiles-ref/<epoch>/<region_id>/z{level}/{x}_{y}`（离线，冷启动不再联网）
+- 清单入库：`assets/ref/<region>.MANIFEST.json`（逐文件 sha256 + 整体 digest）
+- 生成/校验：`python3 bench/ref_manifest.py --pack <dir> [--verify]`，
+  也可 `sha256sum -c <dir>/checksums.sha256`
+- 重建后比对清单即可确认参考包未漂移（站点瓦片可能更新）

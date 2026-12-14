@@ -57,6 +57,7 @@ class Region:
     bbox: tuple[tuple[float, float], tuple[float, float]] = ((0.0, 0.0), (0.0, 0.0))
     bbox_source: str = "size"  # bounds | size
     aliases: tuple[str, ...] = ()  # 同图层的其它站点条目 id（被去重合并）
+    cold: dict | None = None       # 冷启动流程配置（步骤列表 + 参数），见 docs/localization.md
 
     # ---- 几何 ----
 
@@ -110,6 +111,7 @@ class Region:
             overlaps=tuple(data.get("overlaps") or ()),
             cave_mask=bool(data.get("cave_mask", False)),
             span_candidates=tuple(float(v) for v in data.get("span_candidates") or (360.0, 120.0)),
+            cold=data.get("cold") or None,
             enabled=bool(data.get("enabled", True)),
             zoom_range=tuple(data.get("zoom_range") or (-3, 0)),  # type: ignore[arg-type]
             default=bool(data.get("default", False)),
