@@ -187,6 +187,57 @@ def _dispatch(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
     raise UsageError(f"unknown command: {args.command}")
 
 
+def _geo_providers(cfg, log=None):
+    """给总线 /geo、/regions 的数据源（消费端适配器做投影校验用，与定位层同源）。"""
+    import os
+    from pathlib import Path
+
+    from .maps.regions import load_regions_json
+
+    geo_dir = Path(os.path.expanduser(cfg.map.geo_dir))
+    table_path = Path(cfg.map.region_table) if cfg.map.region_table else geo_dir / "regions.json"
+    if not table_path.exists():
+        return None, None
+    try:
+        table, regions = load_regions_json(table_path)
+    except Exception:
+        if log is not None:
+            log.emit("bus.geo_unavailable", path=str(table_path))
+        return None, None
+    frame = "genshin-map"
+    k0 = float(table.get("k0_m_per_px") or 0.7489)
+    epoch = table.get("epoch") or ""
+    by_id = {r.id: r for r in regions}
+
+    def geo_provider(fr: str, region: str):
+        if fr != frame or region not in by_id:
+            return None
+        r = by_id[region]
+        return {
+            "frame": frame,
+            "region": r.id,
+            "k0_m_per_px": k0,
+            "center": [float(r.center[0]), float(r.center[1])],
+            "bbox_frame": [[float(r.bbox[0][0]), float(r.bbox[0][1])],
+                           [float(r.bbox[1][0]), float(r.bbox[1][1])]],
+            "span_candidates": [float(v) for v in r.span_candidates],
+            "zoom": [int(v) for v in r.zoom_range],
+            "epoch": epoch,
+        }
+
+    def regions_provider():
+        return [{
+            "id": r.id,
+            "enabled": bool(r.enabled),
+            "bbox_frame": [[float(r.bbox[0][0]), float(r.bbox[0][1])],
+                           [float(r.bbox[1][0]), float(r.bbox[1][1])]],
+            "span_candidates": [float(v) for v in r.span_candidates],
+            "overlaps": list(r.overlaps),
+        } for r in regions]
+
+    return geo_provider, regions_provider
+
+
 def _run(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
     bind = args.bind or cfg.http.bind
     source_lock = cfg.http.source_lock
@@ -215,7 +266,10 @@ def _run(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
                 payload[key] = health[key]
         return payload
 
-    http = HttpBus(bus, bind=bind, max_body_bytes=cfg.http.max_body_bytes, status_provider=status_provider)
+    geo_provider, regions_provider = _geo_providers(cfg, log)
+    http = HttpBus(bus, bind=bind, max_body_bytes=cfg.http.max_body_bytes,
+                   status_provider=status_provider,
+                   geo_provider=geo_provider, regions_provider=regions_provider)
     http.start()
     print(f"gipos: bus listening on http://{bind}  (source={args.source})", file=sys.stderr, flush=True)
     log.emit("source.state", **{"from": "init", "to": "starting"})

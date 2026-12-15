@@ -192,5 +192,59 @@ class AdapterTest(unittest.TestCase):
         self.assertIn("STALE", line)
 
 
+class GeoProvidersTest(unittest.TestCase):
+    """总线 /geo、/regions 的数据源（消费端投影校验用）——与定位层同源。"""
+
+    def _cfg(self, tmp: Path):
+        from gipos.core.config import load_config
+
+        cfg_path = tmp / "config.toml"
+        cfg_path.write_text(f'[map.yuanshen-tiles]\ngeo_dir = "{tmp}"\n', encoding="utf-8")
+        return load_config(cfg_path)
+
+    def test_geo_and_regions_providers(self):
+        from gipos.cli import _geo_providers
+        from gipos.maps.regions import Region, save_regions
+
+        with tempfile.TemporaryDirectory() as tmp:
+            tmp = Path(tmp)
+            reg = Region(
+                id="teyvat", site_key="teyvat", code="A", extend="png",
+                center=(3568.0, 6969.0), size=(1000.0, 1000.0), tiles_offset=(0.0, 0.0),
+                bbox=((-500.0, -500.0), (500.0, 500.0)),
+                span_candidates=(360.0, 120.0), zoom_range=(-3, 0), default=True,
+            )
+            table = {"table_version": 1, "epoch": "test", "k0_m_per_px": 0.7489,
+                     "site": {}, "aliases": {}, "regions": [reg.to_json()]}
+            save_regions(tmp / "regions.json", table)
+            geo_provider, regions_provider = _geo_providers(self._cfg(tmp))
+            self.assertIsNotNone(geo_provider)
+
+            geo = geo_provider("genshin-map", "teyvat")
+            self.assertEqual(geo["region"], "teyvat")
+            self.assertAlmostEqual(geo["k0_m_per_px"], 0.7489)
+            self.assertEqual(geo["center"], [3568.0, 6969.0])
+            self.assertEqual(geo["span_candidates"], [360.0, 120.0])
+            self.assertEqual(geo["epoch"], "test")
+            self.assertIsNone(geo_provider("other-frame", "teyvat"))
+            self.assertIsNone(geo_provider("genshin-map", "nope"))
+
+            regions = regions_provider()
+            self.assertEqual([r["id"] for r in regions], ["teyvat"])
+            self.assertTrue(regions[0]["enabled"])
+
+    def test_missing_table_gives_no_provider(self):
+        from gipos.cli import _geo_providers
+
+        with tempfile.TemporaryDirectory() as tmp:
+            geo_provider, regions_provider = _geo_providers(self._cfg(Path(tmp)))
+            self.assertIsNone(geo_provider)
+            self.assertIsNone(regions_provider)
+
+
+if __name__ == "__main__":
+    unittest.main()
+
+
 if __name__ == "__main__":
     unittest.main()
