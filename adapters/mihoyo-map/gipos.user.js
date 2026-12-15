@@ -105,10 +105,8 @@
 
 
   // 玩家箭头（与小地图一致的青色箭头 + 白描边）；内联 SVG，不依赖外部资源
-  var ARROW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">' +
-    '<path d="M24 4 L41 42 L24 32.5 L7 42 Z" fill="#27d6ff" stroke="#ffffff" ' +
-    'stroke-width="2.6" stroke-linejoin="round"/></svg>';
-  var ARROW_URI = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(ARROW_SVG);
+  var ARROW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 48 48">' +
+    '<path d="M24 4 L41 42 L24 32.5 L7 42 Z" fill="#27d6ff" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/></svg>';
 
   // ---------- 浏览器侧 ----------
 
@@ -193,8 +191,8 @@
         dot = document.createElement("div");
         dot.id = "gipos-dot";
         dot.style.cssText = "position:fixed;width:26px;height:26px;margin:-13px 0 0 -13px;" +
-          "background:url(\"" + ARROW_URI + "\") center/26px 26px no-repeat;" +
           "filter:drop-shadow(0 0 2px rgba(0,0,0,.6));z-index:99998;pointer-events:none;display:none";
+        dot.innerHTML = ARROW_SVG;
         (document.body || document.documentElement).appendChild(dot);
         if (window.addEventListener) window.addEventListener("resize", placeDot);
       } catch (e) {}

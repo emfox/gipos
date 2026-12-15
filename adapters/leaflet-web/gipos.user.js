@@ -81,10 +81,8 @@
 
 
   // 玩家箭头（与小地图一致的青色箭头 + 白描边）；内联 SVG，不依赖外部资源
-  var ARROW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">' +
-    '<path d="M24 4 L41 42 L24 32.5 L7 42 Z" fill="#27d6ff" stroke="#ffffff" ' +
-    'stroke-width="2.6" stroke-linejoin="round"/></svg>';
-  var ARROW_URI = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(ARROW_SVG);
+  var ARROW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 48 48">' +
+    '<path d="M24 4 L41 42 L24 32.5 L7 42 Z" fill="#27d6ff" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/></svg>';
 
   // ---------- 浏览器侧 ----------
 
@@ -169,7 +167,7 @@
           state.marker = window.L.marker(window.L.latLng(0, 0), {
             icon: window.L.divIcon({
               className: "gipos-arrow",
-              html: '<img src="' + ARROW_URI + '" alt="" style="width:26px;height:26px;display:block">',
+              html: ARROW_SVG,
               iconSize: [26, 26],
               iconAnchor: [13, 13],
             }),
