@@ -387,7 +387,7 @@ def wiki_icon_masks_local(
     全球多尺度搜索要 1.9 秒（4 图标 × 21 尺度 × 291²），实时用不起；
     局部搜索通常 <50 ms，因为模板只有几十像素、窗口也小。
     """
-    from ..locate.engine import resize_for_match
+    from ..maps.imageops import resize_for_match
     from ..maps.match import ncc_map, peak
 
     gray = rgb[:, :, 0] * 0.299 + rgb[:, :, 1] * 0.587 + rgb[:, :, 2] * 0.114
@@ -431,7 +431,7 @@ def wiki_icon_masks(rgb: np.ndarray, *, min_conf: float = 0.72, heights: tuple[i
     实测：按正确比例（传送点高约 38px）匹配真机小地图可得 conf≈0.78；形状缩放是可靠的，
     早先失败只是扫描比例过粗。
     """
-    from ..locate.engine import resize_for_match
+    from ..maps.imageops import resize_for_match
     from ..maps.match import ncc_map, peak
 
     gray = rgb[:, :, 0] * 0.299 + rgb[:, :, 1] * 0.587 + rgb[:, :, 2] * 0.114
@@ -466,7 +466,7 @@ def pin_icon_mask(rgb: np.ndarray, *, scale: float = 1.0, dilate_px: int = 1) ->
 
     from PIL import Image
 
-    from ..locate.engine import resize_for_match
+    from ..maps.imageops import resize_for_match
 
     arr = np.asarray(rgb, dtype=np.int16)
     h, w = arr.shape[:2]

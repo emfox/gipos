@@ -82,9 +82,9 @@ flowchart LR
 | 模块 | 职责 | 明确不做 |
 |---|---|---|
 | `capture/*` | 拿到 ROI 像素 + 时间戳 | 不认游戏、不认坐标、不做窗口管理策略 |
-| `maps/*` | 瓦片、缓存与「像素 ↔ frame」换算 | 不知道位置怎么算出来的 |
+| `maps/*` | 瓦片、缓存与「像素 ↔ frame」换算；`maps/imageops.py` 是中立图像工具（灰度/缩放，供 locate、profile、maps 共用） | 不知道位置怎么算出来的 |
 | `sources/*` | 组合 capture + maps + 匹配算法，产出 Position | 不知道谁在消费 |
-| `bus/*` | 存/转最新 Position，支持多订阅 | 不做坐标换算、不做业务判断 |
+| `bus/*` | 存/转最新 Position，支持多订阅；`/geo?frame=&region=` 向适配器提供标注参数（k0/center/bbox/span_candidates 等原值，不做换算） | 不做坐标换算、不做业务判断 |
 | `adapters/*` | 把 Position 变成某种呈现 | 不产生坐标、不修正坐标 |
 | `profile/*` | 标定产物的读写、适用性校验 | 不决定用哪个 profile（由配置/命令行决定） |
 | `core/*` | Position 结构、frame/region 注册表、配置模型、错误码、日志 | 不含任何具体实现 |
@@ -104,6 +104,8 @@ flowchart LR
 | R6 | 配置与代码分离：ROI、掩膜、门限、比例、region 参数全在配置/profile 文件 | 改配置不改代码能适配一次游戏改版 |
 | R7 | 每个端口都有回放/假实现 | M3 的端到端回归全程不启动游戏 |
 | R8 | 错误码/事件名是共享词汇表，任何模块可以引用常量，但不得引用对方的实现 | `core/errors.py` 无 import 内部模块 |
+| R9 | 数据层不反向依赖算法层：`profile` 不得 import `locate`（图像工具在 `maps/imageops.py`） | import 图断言：`profile → {core, maps}` |
+| R10 | 图层差异走 `regions.json` 的 `cold.*`（steps / layered / span_candidates / conf_min …），`locate` 里不得按图层 id 写特例（主图层以构造时传入的 region 为准） | 检索 `locate/**` 无 `"teyvat"` 分支；`level_offset` 取 `LocateCfg`（由 cli 从 `map.level_offset` 同步） |
 
 > R2 是「以后想换地图」的关键：**frame + region 是唯一契约**。网页地图适配器把 `(x,y)` 线性换成 `latlng`
 > 再走 `map.project()`（站点是线性 CRS，换算是确定的，见 geo.md §7，探测只用于校验）；

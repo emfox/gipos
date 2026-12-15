@@ -234,6 +234,7 @@ class ManualCfg:
 @dataclass
 class LocateCfg:
     span_table_m: list[float] = field(default_factory=lambda: [360.0, 120.0])
+    level_offset: int = 13                # 与 map.level_offset 同步（瓦片 level=z+offset；离线参考包用）
     regime_switch_margin: float = 0.05
     regime_switch_frames: int = 2
     z_sweep: int = -5
@@ -416,6 +417,7 @@ _SCHEMA: dict[str, dict[str, _Spec]] = {
         "publish_interval_s": _Spec(1.0, _float(0.1, 60.0)),
         "mask_adaptive": _Spec(False, _bool()),
         "match_backend": _Spec("auto", _str(("auto", "numpy", "opencv"))),
+        "level_offset": _Spec(13, _int(-64, 64)),
         "use_ui_mask": _Spec(True, _bool()),
         "match_min_std": _Spec(2.0, _float(0.0, 255.0)),
         "z_fine_city": _Spec(0, _int(-6, 4)),

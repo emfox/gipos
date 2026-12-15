@@ -390,6 +390,7 @@ def _build_genshin_source(cfg: Config, log: EventLog, tile_pack: str | None = No
             cache_readonly=cfg.map.cache_readonly,
             log=log,
         )
+    cfg.locate.level_offset = cfg.map.level_offset    # 定位/离线参考包用同一 offset
     return GenshinSource(
         profile=profile,
         region=region,
