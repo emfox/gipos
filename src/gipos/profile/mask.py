@@ -498,3 +498,48 @@ def pin_icon_mask(rgb: np.ndarray, *, scale: float = 1.0, dilate_px: int = 1) ->
         ox = max(0, min(w - bw, x0))
         out[oy : oy + bh, ox : ox + bw] |= stamp[: min(bh, h - oy), : min(bw, w - ox)]
     return _dilate(out, dilate_px) if out.any() else out
+
+
+def arrow_heading(rgb: np.ndarray) -> float | None:
+    """玩家箭头朝向（度，0=北/上，顺时针）；无法判定返回 None。
+
+    小地图方向锁定时玩家箭头随朝向旋转。做法：
+    1) 青色阈值找与中心最近的连通块（箭头本体，去掉白色高光弧）
+    2) 箭头尖 = 离质心最远的轮廓点 → 从质心指向它的方向即朝向
+    实测（office_roi2，用户目视"正北偏西 15–20°"）：得到 335.8°（≈北偏西 24°）。
+    """
+    import cv2
+
+    arr = np.asarray(rgb, dtype=np.int16)
+    if arr.ndim != 3 or arr.shape[2] < 3:
+        return None
+    h, w = arr.shape[:2]
+    r, g, b = arr[..., 0], arr[..., 1], arr[..., 2]
+    cyan = ((b > 170) & (g > 150) & (r < 130) & ((b - r) > 90)).astype(np.uint8)
+    n, lab, stats, cents = cv2.connectedComponentsWithStats(cyan, connectivity=8)
+    if n <= 1:
+        return None
+    cy, cx = (h - 1) / 2.0, (w - 1) / 2.0
+    best_i, best_d = 0, 1e9
+    for i in range(1, n):
+        area = int(stats[i, cv2.CC_STAT_AREA])
+        if not (40 <= area <= max(64, int(h * w * 0.08))):
+            continue
+        d = float(np.hypot(cents[i][0] - cx, cents[i][1] - cy))
+        if d < best_d:
+            best_i, best_d = i, d
+    if best_i == 0 or best_d > min(h, w) * 0.12:
+        return None
+    blob = (lab == best_i).astype(np.uint8)
+    ys, xs = np.where(blob)
+    mcx, mcy = float(xs.mean()), float(ys.mean())
+    cnts, _ = cv2.findContours(blob, cv2.RETR_EXTERNAL, cv2.CHAIN_APPROX_NONE)
+    c = max(cnts, key=cv2.contourArea).reshape(-1, 2).astype(np.float64)
+    dx = c[:, 0] - mcx
+    dy = c[:, 1] - mcy
+    d2 = dx * dx + dy * dy
+    k = int(np.argmax(d2))
+    if d2[k] < 9.0:          # 太小，判不了方向
+        return None
+    heading = float(np.degrees(np.arctan2(dx[k], -dy[k]))) % 360.0
+    return round(heading, 1)

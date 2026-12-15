@@ -229,3 +229,37 @@ class ArrowMaskTest(unittest.TestCase):
         f[20:40, 20:40] = (104, 162, 167)   # 青色建筑
         m = arrow_mask(f)
         self.assertFalse(bool(m[30, 30]), "青色建筑不能被当成箭头")
+
+
+class ArrowHeadingTest(unittest.TestCase):
+    """玩家箭头朝向：合成箭头旋转 θ° 后应能还原（±3°）。"""
+
+    def _arrow(self, theta: float):
+        from PIL import Image, ImageDraw
+        import numpy as np
+
+        img = np.zeros((120, 120, 3), np.uint8)
+        img[:, :] = (150, 160, 120)
+        pts = [(60, 35), (80, 85), (60, 74), (40, 85)]   # 朝上的箭头（带尾缺口）
+        m = Image.new("L", (120, 120), 0)
+        ImageDraw.Draw(m).polygon(pts, fill=255)
+        mm = np.array(m.rotate(-theta))                   # PIL 逆时针 → -theta 顺时针
+        img[mm > 128] = (0, 207, 255)
+        return img
+
+    def test_heading_roundtrip(self):
+        from gipos.profile.mask import arrow_heading
+
+        for theta in (0, 45, 90, 180, 270, 340):
+            got = arrow_heading(self._arrow(theta))
+            self.assertIsNotNone(got, f"theta={theta} 应有朝向")
+            diff = abs((got - theta + 180) % 360 - 180)
+            self.assertLessEqual(diff, 3.0, f"theta={theta} got={got}")
+
+    def test_no_arrow_returns_none(self):
+        from gipos.profile.mask import arrow_heading
+        import numpy as np
+
+        img = np.zeros((120, 120, 3), np.uint8)
+        img[:, :] = (150, 160, 120)
+        self.assertIsNone(arrow_heading(img))

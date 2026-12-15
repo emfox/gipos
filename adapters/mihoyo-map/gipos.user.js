@@ -288,6 +288,10 @@
       var c = frameToCenter(p.x, p.y, cal);
       pushCenter(c);
       setArrowWeak(false);
+      if (typeof p.heading === "number" && isFinite(p.heading)) {
+        var hd = ((Number(p.heading) % 360) + 360) % 360;
+        if (dot) dot.style.transform = "rotate(" + hd.toFixed(1) + "deg)";
+      }
       ensureDot();
       placeDot();
       setPanel("跟随中 · " + p.x.toFixed(0) + ", " + p.y.toFixed(0) + " · conf " + (p.confidence || 0).toFixed(2));

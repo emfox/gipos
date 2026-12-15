@@ -16,6 +16,7 @@
   function Marker(ll, opts) { this._ll = ll; this.options = opts || {}; }
   Marker.prototype.setLatLng = function (ll) { this._ll = ll; return this; };
   Marker.prototype.setOpacity = function (o) { this._opacity = o; return this; };
+  Marker.prototype.setIcon = function (icon) { this.options = this.options || {}; this.options.icon = icon; return this; };
   Marker.prototype.addTo = function (map) { this._map = map; map._marker = this; map.render(); return this; };
 
   function Map(el) {

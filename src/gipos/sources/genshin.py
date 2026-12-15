@@ -16,6 +16,7 @@ from ..core.errors import CaptureError, CaptureFatal, MapError
 from ..core.events import EventLog
 from ..core.position import Position
 from ..locate.engine import Locator, LocateResult
+from ..profile.mask import arrow_heading
 from ..maps.regions import Region
 from ..profile.store import Profile
 
@@ -146,7 +147,12 @@ class GenshinSource:
                     consecutive_failures = 0
                     if self.state == "degraded":
                         self._set_state("locating")
-                    self._publish_position(result, ts=frame.ts_wall)
+                    heading = None
+                    try:
+                        heading = arrow_heading(frame.image)
+                    except Exception:
+                        heading = None
+                    self._publish_position(result, ts=frame.ts_wall, heading=heading)
                 else:
                     consecutive_failures += 1
                     if result.reason == "jump":
@@ -164,7 +170,7 @@ class GenshinSource:
 
     # ---- 发布 ----
 
-    def _publish_position(self, result: LocateResult, ts: float) -> None:
+    def _publish_position(self, result: LocateResult, ts: float, heading: float | None = None) -> None:
         """节流：位移 > publish_delta_m、距上次 > publish_interval_s、或从 stale 恢复时发布。"""
         assert result.x is not None and result.y is not None
         now = time.monotonic()
@@ -176,7 +182,7 @@ class GenshinSource:
             if not due:
                 return
         self.last_publish = (x, y, now, False)
-        self._emit(x, y, result.confidence, ts, stale=False)
+        self._emit(x, y, result.confidence, ts, stale=False, heading=heading)
 
     def _publish_stale(self) -> None:
         if self.last_publish is None:
@@ -187,7 +193,8 @@ class GenshinSource:
         self.last_publish = (lx, ly, time.monotonic(), True)
         self._emit(lx, ly, None, time.time(), stale=True)
 
-    def _emit(self, x: float, y: float, conf: float | None, ts: float, stale: bool) -> None:
+    def _emit(self, x: float, y: float, conf: float | None, ts: float, stale: bool,
+              heading: float | None = None) -> None:
         if self._publish is None:
             return
         self._seq += 1
@@ -202,6 +209,7 @@ class GenshinSource:
             source=self.name,
             origin=self.origin,
             seq=self._seq,
+            extra=({"heading": float(heading)} if heading is not None else {}),
         )
         self._publish(pos)
 

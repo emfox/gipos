@@ -268,6 +268,20 @@
         .catch(function () { setPanel("总线不可达（" + bus + "）", true); });
     }
 
+    var arrowHeading = null;
+    function setArrowHeading(deg) {
+      deg = ((Number(deg) % 360) + 360) % 360;
+      if (arrowHeading !== null && Math.abs(arrowHeading - deg) < 3) return;
+      arrowHeading = deg;
+      try {
+        if (!state.marker || !window.L.divIcon || !window.L.marker || !state.marker.setIcon) return;
+        var html = ARROW_SVG.replace("<svg ", '<svg style="transform:rotate(' + deg.toFixed(1) + 'deg);transform-origin:50% 50%;" ');
+        state.marker.setIcon(window.L.divIcon({
+          className: "gipos-arrow", html: html, iconSize: [26, 26], iconAnchor: [13, 13],
+        }));
+      } catch (e) { /* 站点改版时忽略 */ }
+    }
+
     function applyPosition(p) {
       if (!p || p.empty) { setPanel("等待第一个位置…"); return; }
       var region = p.region || "teyvat";
@@ -284,6 +298,9 @@
         return;
       }
       var ll = frameToLatLng(p.x, p.y, state.geo.k0_m_per_px);
+      if (typeof p.heading === "number" && isFinite(p.heading)) {
+        setArrowHeading(p.heading);
+      }
       var stale = !!p.stale || (typeof p.age === "number" && p.age > DEFAULTS.staleAgeS);
       try {
         if (state.marker.setOpacity) state.marker.setOpacity(stale ? 0.45 : 1);
