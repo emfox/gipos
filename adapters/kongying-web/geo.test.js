@@ -1,5 +1,5 @@
 // Node 单测：只测适配器的纯数学（不碰 DOM）。
-// 运行：node --test adapters/leaflet-web/test_geo.js
+// 运行：node --test adapters/kongying-web/test_geo.js
 const test = require("node:test");
 const assert = require("node:assert");
 const geo = require("./gipos.user.js");

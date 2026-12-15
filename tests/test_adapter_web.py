@@ -1,4 +1,4 @@
-"""leaflet-web 适配器的静态资源与本地服务（不测浏览器行为）。"""
+"""kongying-web 适配器的静态资源与本地服务（不测浏览器行为）。"""
 
 import functools
 import unittest
@@ -6,7 +6,7 @@ import urllib.request
 from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ADAPTER_DIR = Path(__file__).resolve().parent.parent / "adapters" / "leaflet-web"
+ADAPTER_DIR = Path(__file__).resolve().parent.parent / "adapters" / "kongying-web"
 
 
 class AdapterFilesTest(unittest.TestCase):
@@ -44,7 +44,7 @@ class ServeTest(unittest.TestCase):
             with urllib.request.urlopen(f"http://127.0.0.1:{port}/testpage.html", timeout=5) as resp:
                 body = resp.read().decode("utf-8")
             self.assertEqual(resp.status, 200)
-            self.assertIn("leaflet-web", body)
+            self.assertIn("kongying-web", body)
         finally:
             server.shutdown()
             server.server_close()

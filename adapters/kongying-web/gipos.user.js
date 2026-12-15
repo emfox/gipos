@@ -1,5 +1,5 @@
 // ==UserScript==
-// @name         gipos: leaflet-web adapter
+// @name         gipos: kongying-web adapter
 // @namespace    gipos
 // @version      0.1.0
 // @description  把 gipos 总线上的位置居中显示在网页地图（Leaflet）上

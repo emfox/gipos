@@ -7,7 +7,7 @@ help:
 	@echo "make test        # 全部测试（无显示器/无网络；X11 用例自动起 Xvfb）"
 	@echo "make lint        # 语法检查（compileall）"
 	@echo "make bench       # NCC 内核基准（本地化预算表的依据）"
-	@echo "make test-js     # leaflet-web / mihoyo-map 适配器的单测（node --test）"
+	@echo "make test-js     # kongying-web / mihoyo-map 适配器的单测（node --test）"
 	@echo "make serve       # 起静态页，本地验证 userscript（127.0.0.1:8766）"
 	@echo "make run         # 起总线 + 手动源（联调用）"
 	@echo "make calibrate   # 标定当前游戏窗口（需要游戏在跑）"
@@ -21,7 +21,7 @@ bench:
 	$(PY) bench/ncc_bench.py
 
 test-js:
-	node --test adapters/leaflet-web/*.test.js adapters/mihoyo-map/*.test.js
+	node --test adapters/kongying-web/*.test.js adapters/mihoyo-map/*.test.js
 
 serve:
 	$(PY) -m gipos serve

@@ -11,7 +11,7 @@
 // @connect      127.0.0.1
 // ==/UserScript==
 //
-// 与 leaflet-web 适配器的区别：官方地图的 Leaflet 实例被打包在 webpack 里、不暴露全局，
+// 与 kongying-web 适配器的区别：官方地图的 Leaflet 实例被打包在 webpack 里、不暴露全局，
 // 但它把地图中心/缩放放在路由 query 里（#/map/2?...&center=lat,lng&zoom=z），
 // 前端监听 $route.query 后调用 map.setView —— 所以直接改 URL 的 center 即可驱动它。
 //

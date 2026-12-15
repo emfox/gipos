@@ -19,7 +19,7 @@ flowchart LR
     S --> B[(bus<br/>PositionBus)]
   end
   subgraph 显示
-    B --> A1[adapter: leaflet-web]
+    B --> A1[adapter: kongying-web]
     B --> A2[adapter: cli]
     B --> A3[adapter: overlay<br/>M4]
   end

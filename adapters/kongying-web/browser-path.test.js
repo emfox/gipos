@@ -1,6 +1,6 @@
 // 无浏览器的"浏览器路径"测试：最小 DOM + 假 fetch，跑通
 // start() → 抓 Leaflet 实例 → /geo 投影校验 → /position 居中 → 面板文案 / 拒收。
-// 运行：node --test adapters/leaflet-web/test_browser_path.js
+// 运行：node --test adapters/kongying-web/test_browser_path.js
 const test = require("node:test");
 const assert = require("node:assert");
 

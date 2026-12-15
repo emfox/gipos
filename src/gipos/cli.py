@@ -58,7 +58,7 @@ def build_parser() -> argparse.ArgumentParser:
     status = sub.add_parser("status", help="print effective config and health")
     status.add_argument("--regions", default=None, help="path to regions.json")
 
-    serve = sub.add_parser("serve", help="serve the leaflet-web test page")
+    serve = sub.add_parser("serve", help="serve the kongying-web test page")
     serve.add_argument("--port", type=int, default=8766)
     serve.add_argument("--dir", default=None)
 
@@ -405,12 +405,12 @@ def _build_genshin_source(cfg: Config, log: EventLog, tile_pack: str | None = No
 
 
 def _serve(args: argparse.Namespace) -> int:
-    """起一个静态服务器，托管 adapters/leaflet-web（本地验证适配器用）。"""
+    """起一个静态服务器，托管 adapters/kongying-web（本地验证适配器用）。"""
     import functools
     from http.server import SimpleHTTPRequestHandler, ThreadingHTTPServer
     from pathlib import Path
 
-    root = Path(args.dir) if args.dir else Path(__file__).resolve().parents[2] / "adapters" / "leaflet-web"
+    root = Path(args.dir) if args.dir else Path(__file__).resolve().parents[2] / "adapters" / "kongying-web"
     if not root.is_dir():
         raise UsageError(f"serve dir not found: {root}")
     handler = functools.partial(SimpleHTTPRequestHandler, directory=str(root))

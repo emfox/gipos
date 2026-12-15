@@ -17,7 +17,7 @@
 | L1 单元 | 纯 numpy | NCC、仿射、掩膜生成、Position 校验、配置校验、节流/迟滞 | < 10 s |
 | L2 端口集成 | 假实现或回放 | `PositionSource` × 假 MapProvider × 假 Bus；`Bus` 两种绑定同用例 | < 30 s |
 | L3 端到端 | `dir`/`synthetic` + 瓦片快照 | 采集→定位→总线→`cli` 适配器全链路 | ≤ 180 s（用 `--no-realtime` 按帧跑，不按 2 fps 节拍） |
-| L3.5 适配器 JS | node（`node --test 'adapters/leaflet-web/*.test.js'`） | 纯数学 + 最小 DOM 跑通抓实例/校验/居中/拒收 | < 1 s |
+| L3.5 适配器 JS | node（`node --test 'adapters/kongying-web/*.test.js'`） | 纯数学 + 最小 DOM 跑通抓实例/校验/居中/拒收 | < 1 s |
 | L4 手工 | 真游戏 + 真站点 | 见 §7 | 每次发版 |
 
 ## 3. 夹具
@@ -210,7 +210,7 @@ ruff check / mypy --strict src            # 风格与类型
 | 2 | 窗口化 + 拖窗口 + 最小化/还原 | 不崩；还原后自动恢复 |
 | 3 | UI 缩放 1.0/1.25/1.5 | 只有匹配的 profile 可用 |
 | 4 | 跑图 30 min（含传送、进地下、进渊下宫、进活动图） | 无错位；切层有明确表现 |
-| 5 | 同时开 `leaflet-web` 与 `cli`，拖走其中一个 | 另一个不受影响 |
+| 5 | 同时开 `kongying-web` 与 `cli`，拖走其中一个 | 另一个不受影响 |
 | 6 | 断网 10 min 后恢复 | 已缓存区域可用，恢复后无异常 |
 | 7 | Wayland 会话（portal 授权/拒绝） | 明确提示，不黑屏不崩 |
 | 8 | 游戏退出 / 重开 | 状态机正确回到 `waiting_window` 再恢复 |

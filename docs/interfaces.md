@@ -14,7 +14,7 @@
 | 3 | `PositionSource` | 定位内部 | `genshin-x11` | 换算法/换游戏 |
 | 4 | `RoiProvider` | 平台 → 定位 | `x11`、`dir` | 换平台 |
 | 5 | `MapProvider` | 底图 → 定位 | `yuanshen-tiles` | 换地图 |
-| 6 | `DisplayAdapter` | 总线 → 用户 | `leaflet-web`、`cli` | 换显示端 |
+| 6 | `DisplayAdapter` | 总线 → 用户 | `kongying-web`、`cli` | 换显示端 |
 
 ## 1. Position（唯一的数据结构）
 
@@ -339,15 +339,15 @@ class DisplayAdapter(Protocol):
 
 约束：
 
-- **换算在适配器内**：`leaflet-web` 把 `(x,y)` 线性换成 `latlng` 再 `map.project()`（geo.md §7）；
+- **换算在适配器内**：`kongying-web` 把 `(x,y)` 线性换成 `latlng` 再 `map.project()`（geo.md §7）；
   `overlay` 用窗口坐标 + 缩放；位置源对这些一无所知（R2）
 - 收不到数据、frame 不匹配、被用户暂停 → 由适配器自己表现（面板提示 / 停止居中），不上报给总线
 - **未知 frame → 必须拒收**（`adapter.unknown_frame`）；**未知 region → 接受但不居中**（`adapter.unknown_region`，info）
 - 不得修改 Position，不得回写总线
 - `on_position` 必须在 500 ms 内返回、不得阻塞总线；允许丢中间帧，但必须收敛到最新值，且 `stale=true` 不得丢
-  （`leaflet-web` 自己再加一条"主线程 16 ms 内完成 `setView`"的性能条款，属于适配器内部实现细节）
+  （`kongying-web` 自己再加一条"主线程 16 ms 内完成 `setView`"的性能条款，属于适配器内部实现细节）
 
-`leaflet-web` 的参考做法（供新适配器抄）：
+`kongying-web` 的参考做法（供新适配器抄）：
 
 1. `document-start` 抢 `window.L`，patch `Map.prototype` 捕获实例
 2. `lat = x / k₀`，`lng = -y / k₀`（`k₀ = 0.7489 m/px`，从 geo/regions 表读，不硬编码）
@@ -355,7 +355,7 @@ class DisplayAdapter(Protocol):
 4. `setView(latlng, 保持当前 zoom)` + 一个 circleMarker 打点
 5. 用户拖动/缩放即暂停跟随；`stale=true` 时打点变灰、停止居中
 
-实现位置：`adapters/leaflet-web/gipos.user.js`（纯数学可单测：`node --test 'adapters/leaflet-web/*.test.js'`），
+实现位置：`adapters/kongying-web/gipos.user.js`（纯数学可单测：`node --test 'adapters/kongying-web/*.test.js'`），
 本地联调用 `gipos serve` 打开 `http://127.0.0.1:8766/testpage.html`（配 `fake-leaflet.js` 模拟线性 CRS）。
 
 注入方式与边界：
