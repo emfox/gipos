@@ -116,7 +116,7 @@ render(truth=(x, y), region="teyvat", span_m=360, diameter_px=218, *,
 | E2E-4 | 断网 + 已有瓦片缓存；再叠一次"缓存目录只读" | 已缓存区域可用；只读时不写盘、不崩 |
 
 全部用例用 `unittest` 跑（`make test`；X11 用例自动起 Xvfb），`--no-realtime`、无网络、无显示器。
-当前规模：`make test` **217** 个 Python 用例（3 skip）、`make test-js` **34** 个 node 用例。
+当前规模：`make test` **220** 个 Python 用例（3 skip）、`make test-js` **34** 个 node 用例。
 
 
 | 需求 | 自动化测试 | 判据 |

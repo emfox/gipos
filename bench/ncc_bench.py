@@ -7,8 +7,13 @@
 from __future__ import annotations
 
 import json
-import resource
+import sys
 import time
+
+try:  # POSIX；Windows 没有 resource 模块
+    import resource
+except ImportError:  # pragma: no cover
+    resource = None
 
 import numpy as np
 
@@ -83,12 +88,16 @@ def main() -> None:
     if opencv_available():
         rows["coarse_z-4_opencv"] = timeit(lambda: ncc_map(canvas, tpl4, backend="opencv")[0], 3)
 
-    peak_mb = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024
+    peak_mb = None
+    if resource is not None:
+        rss = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        # Linux: KB；macOS: bytes
+        peak_mb = rss / (1024 * 1024) if sys.platform == "darwin" else rss / 1024
     result = {
         "backend_auto": resolve_backend("auto"),
         "opencv": opencv_available(),
         "ms": {k: round(v, 1) for k, v in rows.items()},
-        "peak_rss_mb": round(peak_mb, 1),
+        "peak_rss_mb": round(peak_mb, 1) if peak_mb is not None else None,
     }
     if "--json" in sys.argv:
         print(json.dumps(result, indent=2))

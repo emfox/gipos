@@ -69,7 +69,7 @@ python3 quickstart.py --stop     # 停止（--status 看状态；等价于 pytho
 没有游戏也能跑的部分（回归、CI）：
 
 ```bash
-make test        # 217 个 Python 用例（3 skip）；X11 用例自动起 Xvfb
+make test        # 220 个 Python 用例（3 skip）；X11 用例自动起 Xvfb
 make test-js     # 34 个 node 用例（kongying-web + mihoyo-map）
 make lint
 ```
@@ -86,6 +86,8 @@ make lint
 - **冷启动偏慢**：teyvat 冷启动 ~24 s（两个 span 各 ~12 s）+ 分层兜底 ~13 s，超过 10 s 目标。
 - 分层 chunk 436 个里成功下载 402（缺的以枫丹占位项为主）。
 - `x11` 采集用 `XGetImage`；Wayland/无合成器场景未验证（见 `docs/capture.md` §4.1）。
+- 核心（定位/总线/适配器/一键启动）是纯 Python、跨平台；**实机采集目前只有 X11 后端（Linux）**，
+  其它平台可走 dir 回放或另写 `capture` 后端（x11 模块已改为延迟加载，非 X11 平台 import 不会报错）。
 - 只支持 `genshin-map` 一个 frame。
 - `calibrate` 做几何自检 + 方向锁定（`--rotation fixed`）；“未锁定停发”的真机场景验证待做。
 - 真实瓦片验证（`GIPOS_NETWORK=1`）：3 个采样点 → 1 命中（误差 1.1 m）、2 判 ambiguous、**0 次错位**；

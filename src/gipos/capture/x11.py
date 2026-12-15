@@ -21,8 +21,30 @@ from .base import Frame, RoiProvider, now
 
 # ---------------------------------------------------------------- ctypes 绑定
 
-_libname = ctypes.util.find_library("X11") or "libX11.so.6"
-_x11 = ctypes.CDLL(_libname)
+class _LateX11:
+    """libX11 延迟加载：import 本模块在 Windows/macOS 上不会因为找不到 libX11 而炸。"""
+
+    def __init__(self) -> None:
+        self._lib = None
+
+    def _load(self):
+        if self._lib is None:
+            try:
+                lib = ctypes.CDLL(ctypes.util.find_library("X11") or "libX11.so.6")
+            except OSError as exc:
+                raise CaptureUnavailable(
+                    "X11 采集不可用：找不到 libX11（X11 后端仅支持 Linux/X11 桌面；"
+                    "其它平台请用 dir/replay 采集）"
+                ) from exc
+            _bind_x11(lib)
+            self._lib = lib
+        return self._lib
+
+    def __getattr__(self, name: str):
+        return getattr(self._load(), name)
+
+
+_x11 = _LateX11()
 
 ZPIXMAP = 2
 ALL_PLANES = ctypes.c_ulong(-1).value
@@ -95,71 +117,75 @@ class _XErrorEvent(ctypes.Structure):
         ("minor_code", ctypes.c_ubyte),
     ]
 
-_x11.XOpenDisplay.argtypes = [ctypes.c_char_p]
-_x11.XOpenDisplay.restype = ctypes.c_void_p
-_x11.XCloseDisplay.argtypes = [ctypes.c_void_p]
-_x11.XCloseDisplay.restype = ctypes.c_int
-_x11.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
-_x11.XDefaultRootWindow.restype = ctypes.c_ulong
-_x11.XQueryTree.argtypes = [
-    ctypes.c_void_p,
-    ctypes.c_ulong,
-    ctypes.POINTER(ctypes.c_ulong),
-    ctypes.POINTER(ctypes.c_ulong),
-    ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)),
-    ctypes.POINTER(ctypes.c_uint),
-]
-_x11.XQueryTree.restype = ctypes.c_int
-_x11.XFree.argtypes = [ctypes.c_void_p]
-_x11.XFree.restype = ctypes.c_int
-_x11.XGetClassHint.argtypes = [
-    ctypes.c_void_p,
-    ctypes.c_ulong,
-    ctypes.POINTER(_XClassHint),
-]
-_x11.XGetClassHint.restype = ctypes.c_int
-_x11.XFetchName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_char_p)]
-_x11.XFetchName.restype = ctypes.c_int
-_x11.XGetGeometry.argtypes = [
-    ctypes.c_void_p,
-    ctypes.c_ulong,
-    ctypes.POINTER(ctypes.c_ulong),
-    ctypes.POINTER(ctypes.c_int),
-    ctypes.POINTER(ctypes.c_int),
-    ctypes.POINTER(ctypes.c_uint),
-    ctypes.POINTER(ctypes.c_uint),
-    ctypes.POINTER(ctypes.c_uint),
-    ctypes.POINTER(ctypes.c_uint),
-]
-_x11.XGetGeometry.restype = ctypes.c_int
-_x11.XGetWindowAttributes.argtypes = [
-    ctypes.c_void_p,
-    ctypes.c_ulong,
-    ctypes.POINTER(_XWindowAttributes),
-]
-_x11.XGetWindowAttributes.restype = ctypes.c_int
-_x11.XGetImage.argtypes = [
-    ctypes.c_void_p,
-    ctypes.c_ulong,
-    ctypes.c_int,
-    ctypes.c_int,
-    ctypes.c_uint,
-    ctypes.c_uint,
-    ctypes.c_ulong,
-    ctypes.c_int,
-]
-_x11.XGetImage.restype = ctypes.POINTER(_XImage)
-_x11.XDestroyImage.argtypes = [ctypes.POINTER(_XImage)]
-_x11.XDestroyImage.restype = ctypes.c_int
-_x11.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
-_x11.XSync.restype = ctypes.c_int
-_x11.XSetErrorHandler.argtypes = [_XErrorHandler]
-_x11.XSetErrorHandler.restype = ctypes.c_void_p
-_x11.XInitThreads.restype = ctypes.c_int
+def _bind_x11(lib) -> None:
+    """给 libX11 的函数设 argtypes/restype（首次使用时调用）。"""
+    lib.XOpenDisplay.argtypes = [ctypes.c_char_p]
+    lib.XOpenDisplay.restype = ctypes.c_void_p
+    lib.XCloseDisplay.argtypes = [ctypes.c_void_p]
+    lib.XCloseDisplay.restype = ctypes.c_int
+    lib.XDefaultRootWindow.argtypes = [ctypes.c_void_p]
+    lib.XDefaultRootWindow.restype = ctypes.c_ulong
+    lib.XQueryTree.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(ctypes.POINTER(ctypes.c_ulong)),
+        ctypes.POINTER(ctypes.c_uint),
+    ]
+    lib.XQueryTree.restype = ctypes.c_int
+    lib.XFree.argtypes = [ctypes.c_void_p]
+    lib.XFree.restype = ctypes.c_int
+    lib.XGetClassHint.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.POINTER(_XClassHint),
+    ]
+    lib.XGetClassHint.restype = ctypes.c_int
+    lib.XFetchName.argtypes = [ctypes.c_void_p, ctypes.c_ulong, ctypes.POINTER(ctypes.c_char_p)]
+    lib.XFetchName.restype = ctypes.c_int
+    lib.XGetGeometry.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.POINTER(ctypes.c_ulong),
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_int),
+        ctypes.POINTER(ctypes.c_uint),
+        ctypes.POINTER(ctypes.c_uint),
+        ctypes.POINTER(ctypes.c_uint),
+        ctypes.POINTER(ctypes.c_uint),
+    ]
+    lib.XGetGeometry.restype = ctypes.c_int
+    lib.XGetWindowAttributes.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.POINTER(_XWindowAttributes),
+    ]
+    lib.XGetWindowAttributes.restype = ctypes.c_int
+    lib.XGetImage.argtypes = [
+        ctypes.c_void_p,
+        ctypes.c_ulong,
+        ctypes.c_int,
+        ctypes.c_int,
+        ctypes.c_uint,
+        ctypes.c_uint,
+        ctypes.c_ulong,
+        ctypes.c_int,
+    ]
+    lib.XGetImage.restype = ctypes.POINTER(_XImage)
+    lib.XDestroyImage.argtypes = [ctypes.POINTER(_XImage)]
+    lib.XDestroyImage.restype = ctypes.c_int
+    lib.XSync.argtypes = [ctypes.c_void_p, ctypes.c_int]
+    lib.XSync.restype = ctypes.c_int
+    lib.XSetErrorHandler.argtypes = [_XErrorHandler]
+    lib.XSetErrorHandler.restype = ctypes.c_void_p
+    lib.XInitThreads.restype = ctypes.c_int
 
-_xinit = getattr(_x11, "XInitThreads", None)
-if _xinit is not None:
-    _xinit()
+    _xinit = getattr(lib, "XInitThreads", None)
+    if _xinit is not None:
+        _xinit()
+
+
 
 
 class _Trap:

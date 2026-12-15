@@ -115,7 +115,7 @@ def _stop_pidfile(f: Path, label: str) -> None:
             time.sleep(0.2)
         if _alive(pid):
             try:
-                os.kill(pid, signal.SIGKILL)
+                os.kill(pid, getattr(signal, "SIGKILL", signal.SIGTERM))
             except Exception:
                 pass
         print(f"已停止 {label}（pid {pid}）")
