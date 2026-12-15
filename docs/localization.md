@@ -591,3 +591,48 @@ teyvat 的 `tilesOffset=(-17408,-10240)`，于是 bbox 整体**偏东 13.8 km / 
 - 陆地过滤画布 `var/ref/land_z-4.npz` 旧缓存按旧 bbox 生成，已删除；冷启动时按新 bbox 自动重建
   （重建那次冷启动会慢约 70 s，之后回到 5 s 左右）
 - 217 Python 测试通过
+
+## 18. 分层地图（空荧 overlay chunk）与每地区 span 参数（2026-12-15）
+
+空荧 v3 的「分层地图」（室内/地下/天空）不在 `tiles_<code>` 里，而是 `webapp.json`
+`plugins[*].overlayConfig` 的 **chunk 单图**：
+
+- `urlTemplate`: `https://tiles.yuanshen.site/d/underground/<ver>/{{chunkValue}}.png`（302 到 minio）
+- `overlays[].children[].chunks[] = {value, bounds: [[lat,lng],[lat,lng]]}`
+  - bounds 与站点 `lat=x/k0, lng=-y/k0` 同套；图片左上角 = (min lat, min lng)
+  - 图片敞口：有的 1 m/px（矿区 3101 520×452），有的 1.5 m/px（远古圣山 Volcano_01 1292×1564）
+- 共 **436 chunk / 26 插件**；下载失败的 34 个以枫丹占位项为主
+- 图片为 **RGBA，alpha=0 是透明背景**（Volcano 65%、矿区 36%）——站点/游戏里这片“背景”
+  是天空或云，**颜色/风格随时间与地图都不同，不能用来匹配**，只能比 alpha>0 的岛/建筑
+
+### 构建与接入
+
+- `bench/build_layered.py`：解析 webapp.json → 下载 chunk（缓存在 `var/tmp/layered/`）→
+  按 bounds 换算 frame 并栅格化为 z=-1 / z=0 的 256 px 参考瓦片 → 写进
+  `var/tiles-ref/<epoch>/<rid>/` → 追加 `var/geo/regions.json`
+  （`layered_<插件>`，`cold.layered=true`；最终合并成 **`layered_all`**，其余个体层 enabled=false）
+- `engine._cold_tiles`：按图层取参考包（`_ref_for`）；`layered` 图层跳过陆地过滤、窗口允许只有 1 张瓦片
+- `engine._try_other_region`：layered 图层优先排序；逐 span 候选跑 `_cold_tiles`；
+  达到阈值（`cold.conf_min`）早停；命中后 break 并回写命中 span
+- `_accept` 把 span 按图层记到 `var/geo/last_span.txt`（跨重启；无 `_last_span` 时优先生效）
+
+### 实测命中的区域（`bench/span_probe.py` → `var/geo/span_params.json`）
+
+| 地区 | span | conf |
+|---|---|---|
+| 克什尼克矿区（chunk 3101） | 180 | 0.851 |
+| 新基捷城（chunk 2901/2904） | 120 | 0.852 |
+| 古鳞者空窟（chunk 4001） | 180 | 0.603（视野部分在 chunk 外，偏低） |
+| 远古圣山地上（Volcano_01） | — | 未匹配上 |
+
+**span 是地区参数，逐区实测**；目前 `span_params.json` 只是记账，引擎还用
+`layered_all.span_candidates=[180,150,200,120,360,30]` 逐档试。以后表填完整后按表查。
+
+### 已知问题
+
+- **远古圣山（天空/浮岛）不匹配**：该处小地图是半透明浮岛叠在天空上（发白/发淡），
+  与站点 chunk 实色图不同；纯灰度 NCC 0.53，带 alpha 窗口掩膜的 masked NCC 最高 ~0.71 仍无单峰。
+  以后可试 locnorm / 边缘匹配（都要带 alpha 掩膜）；且须排除掩膜像素过少导致的 1.0 假峰
+- 端到端冷启动仍偏慢：teyvat 冷启动 ~24 s（两个 span 各 ~12 s）+ `_try_other_region` ~13 s
+  （已做：内存瓦片缓存 2048、span 早停、`other_regions_budget_s=25s`）
+- `span_probe.py` 在 layered_all（bbox 大）上扫 14 档需 ~4 分钟
