@@ -40,7 +40,7 @@ def main() -> None:
     with open(args.out, "w", newline="") as fh:
         w = csv.writer(fh)
         w.writerow(["t", "reason", "conf", "x", "y", "region", "total_ms",
-                    "cold_span", "track_span_switch"])
+                    "cold_span", "track_span_switch", "local_cold", "local_cold_span"])
         for frame in cap.frames():
             now = time.perf_counter() - t0
             if now > args.seconds:
@@ -51,7 +51,8 @@ def main() -> None:
             w.writerow([round(now, 2), r.reason, round(r.confidence, 3),
                         None if r.x is None else round(r.x, 1),
                         None if r.y is None else round(r.y, 1), r.region, round(dt),
-                        r.timings.get("cold_span"), r.timings.get("track_span_switch")])
+                        r.timings.get("cold_span"), r.timings.get("track_span_switch"),
+                        r.timings.get("local_cold"), r.timings.get("local_cold_span")])
             fh.flush()
     cap.close()
     provider.close()

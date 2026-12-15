@@ -759,6 +759,7 @@ class Locator:
         if best is None or best[0] < self._cold_cfg()["conf_min"]:
             return None
         timings["local_cold"] = round(best[0], 3)
+        timings["local_cold_span"] = best[4]
         return best
 
     def _relocate_in_region(

@@ -230,12 +230,14 @@ class LocalColdSearchTest(unittest.TestCase):
             return (0.72, 0.05, 100.0, 200.0)
 
         loc._fine_at = fake
-        got = loc._local_cold(np.zeros((32, 32), dtype=np.float32), {}, (100.0, 210.0))
+        timings = {}
+        got = loc._local_cold(np.zeros((32, 32), dtype=np.float32), timings, (100.0, 210.0))
         self.assertIsNotNone(got)
         self.assertAlmostEqual(got[0], 0.72)
         self.assertEqual(got[4], 1080.0)            # 用的是图层候选 span
         self.assertEqual(calls[0][1], 1080.0)
         self.assertEqual(calls[0][3], -1)           # 局部粗搜固定在 z=-1
+        self.assertEqual(timings["local_cold_span"], 1080.0)   # 命中的 span 也要记下来
 
     def test_local_cold_rejects_weak_match(self):
         loc = self._loc()
