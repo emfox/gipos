@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const m = require("./gipos.user.js");
 
-const CAL = { mapId: 2, x0: 1150.71, y0: 2943.48, mPerUnit: 1.0 };
+const CAL = { mapId: 2, x0: 1146.99, y0: 2941.99, mPerUnit: 1.0 };
 
 test("frame → center → frame 往返", () => {
   for (const [x, y] of [[1263, 2896], [0, 0], [12345.5, -678.9]]) {
@@ -16,10 +16,10 @@ test("frame → center → frame 往返", () => {
 });
 
 test("尺度 1.0：蒙德城/璃月港两点换算在锚点误差内", () => {
-  // 最新锚点：frame(-144.54,16.48) ↔ center(2927.00,-1295.25) 应精确命中
-  const b = m.frameToCenter(-144.54, 16.48, CAL);
-  assert.ok(Math.abs(b.lat - 2927.00) < 0.05, `B lat ${b.lat}`);
-  assert.ok(Math.abs(b.lng + 1295.25) < 0.05, `B lng ${b.lng}`);
+  // 最新锚点：frame(234.03,-91.74) ↔ center(3033.73,-912.96) 应精确命中
+  const b = m.frameToCenter(234.03, -91.74, CAL);
+  assert.ok(Math.abs(b.lat - 3033.73) < 0.05, `B lat ${b.lat}`);
+  assert.ok(Math.abs(b.lng + 912.96) < 0.05, `B lng ${b.lng}`);
   // 旧锚点（蒙德城手拖）仍在手拖误差 ~40 米内
   const a = m.frameToCenter(1263, 2896, CAL);
   assert.ok(Math.abs(a.lat - 31.50) < 60, `A lat ${a.lat}`);

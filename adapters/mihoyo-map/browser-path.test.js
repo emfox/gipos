@@ -70,7 +70,7 @@ test("位置 → 改 URL center → 面板文案", async () => {
   await flush();
   runIntervals(intervals, 500);            // /position 轮询
   await flush();
-  assert.match(location.hash, /center=47\.4\d,112\.2\d/, `hash=${location.hash}`);
+  assert.match(location.hash, /center=45\.9\d,116\.0\d/, `hash=${location.hash}`);
   assert.match(location.hash, /zoom=1\.00/, "应保留 zoom");
   assert.match(location.hash, /shown_types=/, "应保留其它参数");
   assert.match(panelText(), /跟随中/);
@@ -163,7 +163,7 @@ test("暂停后点『跟随』：不会立刻再判手动移动，并重新居�
   runIntervals(intervals, 250);          // 监控定时器
   assert.strictEqual(global.window.__gipos.following, true, "恢复后不应立刻又被判手动移动");
   await flush();
-  assert.match(location.hash, /center=47\.4\d,112\.2\d/, "恢复后应立即推回玩家位置");
+  assert.match(location.hash, /center=45\.9\d,116\.0\d/, "恢复后应立即推回玩家位置");
 });
 
 test("弱信号（stale/低置信度）：不移动地图，箭头置灰蓝且不清除", async () => {
@@ -188,7 +188,7 @@ test("弱信号（stale/低置信度）：不移动地图，箭头置灰蓝且�
   runIntervals(intervals, 500);            // 正常位置
   await flush();
   const goodHash = location.hash;
-  assert.match(goodHash, /center=47\.4\d,112\.2\d/);
+  assert.match(goodHash, /center=45\.9\d,116\.0\d/);
   const dots = () => global.document.body.children.filter((c) => c.innerHTML && c.innerHTML.indexOf("svg") >= 0);
   assert.ok(dots().length >= 1, "应有箭头元素");
   assert.ok(dots()[0].innerHTML.indexOf("#27d6ff") >= 0, "正常时箭头为青色");
