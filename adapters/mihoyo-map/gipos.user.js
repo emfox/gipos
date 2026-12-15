@@ -31,7 +31,11 @@
     k0: 0.7489,
     // 官方地图标定：lat=(y0-y)/k0, lng=(x-x0)/k0（frame 米 → 官方 zoom=0 像素）
     calibration: {
-      teyvat: { mapId: 2, x0: 1202.9, y0: 2919.6 },
+      // bbox 取自 regions.json（frame 米）；x0/y0 由蒙德城标定点求得
+      teyvat: {
+        mapId: 2, x0: 1202.9, y0: 2919.6,
+        minX: -2672.0752, maxX: 20072.0178, minY: -14719.6295, maxY: 5219.0841,
+      },
     },
   };
 
@@ -103,7 +107,7 @@
     var bus = (typeof window !== "undefined" && window.__GIPOS_BUS) || DEFAULTS.bus;
     var state = {
       connected: false, following: true, lastCenter: "", lastError: null,
-      geo: null, lastPushed: null, paused: false,
+      geo: null, lastPushed: null, paused: false, lastPushAt: 0,
     };
     var panel = makePanel();
 
@@ -166,11 +170,15 @@
       var parsed = parseHash(currentHash());
       if (!parsed) return;
       var cur = queryValue(parsed, "center");
-      if (cur && cur !== state.lastCenter) {
-        state.following = false;
-        panel.btn.textContent = "跟随";
-        setPanel("已暂停跟随（检测到你手动移动了地图）");
+      if (!cur || cur === state.lastCenter) return;
+      // 刚推送后的短窗口里，center 变化可能是官方前端夹边/取整写回来的（不是用户操作）→ 跟随它，不暂停
+      if (Date.now() - state.lastPushAt < 1500) {
+        state.lastCenter = cur;
+        return;
       }
+      state.following = false;
+      panel.btn.textContent = "跟随";
+      setPanel("已暂停跟随（检测到你手动移动了地图）");
     }
 
     function applyPosition(p) {
@@ -192,10 +200,15 @@
         setPanel("已暂停（位置 " + p.x.toFixed(0) + ", " + p.y.toFixed(0) + "）");
         return;
       }
+      if (p.x < cal.minX || p.x > cal.maxX || p.y < cal.minY || p.y > cal.maxY) {
+        setPanel("位置超出该图层范围：(" + p.x.toFixed(0) + ", " + p.y.toFixed(0) + ")，不移动地图", true);
+        return;
+      }
       var c = frameToCenter(p.x, p.y, DEFAULTS.k0, cal);
       var cs = formatCenter(c);
       if (cs !== queryValue(parsed, "center")) {
         state.lastCenter = cs;
+        state.lastPushAt = Date.now();
         var nh = hashWithCenter(hash, cs);
         if (nh) navigate(nh);
       } else {

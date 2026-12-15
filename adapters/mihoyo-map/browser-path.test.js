@@ -109,7 +109,8 @@ test("用户手动移动地图 → 暂停跟随", async () => {
   runIntervals(intervals, 500);
   await flush();
   assert.match(panelText(), /跟随中/);
-  // 模拟：官方前端把用户拖动后的 center 写回 URL
+  // 模拟：官方前端把用户拖动后的 center 写回 URL（先离开"刚推送"的时间窗）
+  global.window.__gipos.lastPushAt = 0;
   location.hash = "#/map/2?shown_types=&center=100.00,200.00&zoom=1.00";
   runIntervals(intervals, 250);            // 监控定时器
   assert.match(panelText(), /已暂停跟随/);
@@ -123,4 +124,26 @@ test("非 map/2 页面：不驱动", async () => {
   await flush();
   assert.match(location.hash, /center=0\.00,0\.00/);
   assert.match(panelText(), /地图层与位置不符/);
+});
+
+test("刚推送后官方夹边改写 center：不暂停（跟随它）", async () => {
+  const { intervals, location } = boot(POSITION_OK);
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+  assert.match(panelText(), /跟随中/);
+  // 官方前端把越界/取整后的 center 写回 URL
+  location.hash = "#/map/2?shown_types=&center=30.00,80.00&zoom=1.00";
+  runIntervals(intervals, 250);
+  assert.strictEqual(global.window.__gipos.following, true, "夹边改写不应触发暂停");
+  assert.match(panelText(), /跟随中/);
+});
+
+test("位置超出图层范围：不移动地图", async () => {
+  const { intervals, location } = boot({ ...POSITION_OK, x: 50000, y: -50000 });
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+  assert.match(location.hash, /center=0\.00,0\.00/, "越界不应改 center");
+  assert.match(panelText(), /超出该图层范围/);
 });
