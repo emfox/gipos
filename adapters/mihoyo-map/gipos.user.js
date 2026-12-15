@@ -28,12 +28,12 @@
     pollMs: 500,
     useStream: true,
     staleAgeS: 5,
-    k0: 0.7489,
-    // 官方地图标定：lat=(y0-y)/k0, lng=(x-x0)/k0（frame 米 → 官方 zoom=0 像素）
+    // 官方地图标定（米/单位）：lat=(y0-y)/mPerUnit, lng=(x-x0)/mPerUnit
+    // 由蒙德城 + 璃月港两点最小二乘（2026-12-15；手拖取点，残差 ~20–50 单位）
     calibration: {
       // bbox 取自 regions.json（frame 米）；x0/y0 由蒙德城标定点求得
       teyvat: {
-        mapId: 2, x0: 1202.9, y0: 2919.6,
+        mapId: 2, x0: 1229.48, y0: 2907.75, mPerUnit: 1.0242,
         minX: -2672.0752, maxX: 20072.0178, minY: -14719.6295, maxY: 5219.0841,
       },
     },
@@ -41,14 +41,16 @@
 
   // ---------- 纯数学（可在 Node 里单测） ----------
 
-  function frameToCenter(x, y, k0, cal) {
-    if (!(k0 > 0)) throw new Error("bad k0");
-    return { lat: (cal.y0 - y) / k0, lng: (x - cal.x0) / k0 };
+  function frameToCenter(x, y, cal) {
+    var k = cal && cal.mPerUnit;
+    if (!(k > 0)) throw new Error("bad mPerUnit");
+    return { lat: (cal.y0 - y) / k, lng: (x - cal.x0) / k };
   }
 
-  function centerToFrame(lat, lng, k0, cal) {
-    if (!(k0 > 0)) throw new Error("bad k0");
-    return { x: cal.x0 + lng * k0, y: cal.y0 - lat * k0 };
+  function centerToFrame(lat, lng, cal) {
+    var k = cal && cal.mPerUnit;
+    if (!(k > 0)) throw new Error("bad mPerUnit");
+    return { x: cal.x0 + lng * k, y: cal.y0 - lat * k };
   }
 
   function formatCenter(c) {
@@ -204,7 +206,7 @@
         setPanel("位置超出该图层范围：(" + p.x.toFixed(0) + ", " + p.y.toFixed(0) + ")，不移动地图", true);
         return;
       }
-      var c = frameToCenter(p.x, p.y, DEFAULTS.k0, cal);
+      var c = frameToCenter(p.x, p.y, cal);
       var cs = formatCenter(c);
       if (cs !== queryValue(parsed, "center")) {
         state.lastCenter = cs;

@@ -70,7 +70,7 @@ test("位置 → 改 URL center → 面板文案", async () => {
   await flush();
   runIntervals(intervals, 500);            // /position 轮询
   await flush();
-  assert.match(location.hash, /center=31\.5\d,80\.2\d/, `hash=${location.hash}`);
+  assert.match(location.hash, /center=11\.4\d,32\.7\d/, `hash=${location.hash}`);
   assert.match(location.hash, /zoom=1\.00/, "应保留 zoom");
   assert.match(location.hash, /shown_types=/, "应保留其它参数");
   assert.match(panelText(), /跟随中/);
