@@ -1,6 +1,6 @@
 # 架构
 
-> 版本 v0.5 草案 · 2026-12-12
+> 版本 v0.6 · 2026-12-15（按真机实测回填）
 
 ## 1. 分层
 
@@ -20,6 +20,7 @@ flowchart LR
   end
   subgraph 显示
     B --> A1[adapter: kongying-web]
+    B --> A4[adapter: mihoyo-map]
     B --> A2[adapter: cli]
     B --> A3[adapter: overlay<br/>M4]
   end

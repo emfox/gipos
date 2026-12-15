@@ -1,6 +1,6 @@
 # 坐标与地理参照
 
-> 版本 v0.5 草案 · 2026-12-12 · 对应 FR-7 / FR-14 / FR-23 · 依赖 q-1 / q-2 / q-4 / q-5 / q-6
+> 版本 v0.6 · 2026-12-15（按真机实测回填） · 对应 FR-7 / FR-14 / FR-23 · 依赖 q-1 / q-2 / q-4 / q-5 / q-6
 > 上游事实来源：`https://assets.yuanshen.site/webapp.json`、`kongying-tavern/genshin-web-v3`、
 > Genshin-Helper 与 BetterGI 的公开换算常数（详见 §1.5 的证据表）
 
@@ -191,12 +191,13 @@ canvas_x = 256·tx + px        px ∈ [0,256)
 canvas_y = 256·ty + py        py ∈ [0,256)
 ```
 
-**实测修正（G5，2026-12-12）**：`tilesOffset` 不参与上式。验证方式：对 twt702 的 level 10–13
+**实测修正（G5，2026-12-12）**：`tilesOffset` 不参与上式（`tile = floor(canvas_px / 256)`）。验证方式：对 twt702 的 level 10–13
 请求 `tiles_twt702/{level}/{x}_{y}.png`，latlng(0,0) 附近的瓦片 (13,27) 为 200，
 而按 `tilesOffset+size/2` 推算的 (59,52) 与 (127,92) 都是 404；按 `canvas/256` 推算的点全部落在 200 的范围内。
 
-校验（必须成立，启动时断言）：`size` 与 `tilesOffset` 定义的矩形能完整覆盖该 region 的 bbox；
-提瓦特：`x ∈ [-17408, 12962]`、`y ∈ [-10240, 16384]`。
+校验（必须成立，启动时断言）：bbox 即 `tilesOffset` 到 `tilesOffset+size` 的矩形（`geo.canvas_bbox_frame`，见 localization §17）——
+**不是** `[0, size]`：旧 bbox 偏东 13.8 km，须弥等西侧区域定不到。
+提瓦特修正后 bbox：`x ∈ [-15709, 7035]`、`y ∈ [-7051, 12888]`。
 
 ### 3.2 换算式（唯一权威版本）
 
@@ -216,8 +217,8 @@ cy(z) = ( −y/k₀ + center[1] ) · 2^z
 瓦片坐标反查（给瓦片缓存与 prefetch 用）：
 
 ```
-tx = floor( ( cx(0) − tilesOffset[0] ) / 256 )
-ty = floor( ( cy(0) − tilesOffset[1] ) / 256 )
+tx = floor( cx(0) / 256 )
+ty = floor( cy(0) / 256 )
 ```
 
 ### 3.3 `m/px` 表（提瓦特，z 为站点 zoom）

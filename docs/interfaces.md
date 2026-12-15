@@ -1,6 +1,6 @@
 # 接口契约
 
-> 版本 v0.5 草案 · 2026-12-12
+> 版本 v0.6 · 2026-12-15（按真机实测回填）
 
 五份端口契约 + 一份线上格式，全部可独立替换实现。**伪代码里的类型只是说明，不是要求用 Python。**
 凡是「必须 / 应当 / 可」都有明确含义：必须 = 不合规就拒收；应当 = 允许偏离但要记日志；可 = 可选。
@@ -14,7 +14,7 @@
 | 3 | `PositionSource` | 定位内部 | `genshin-x11` | 换算法/换游戏 |
 | 4 | `RoiProvider` | 平台 → 定位 | `x11`、`dir` | 换平台 |
 | 5 | `MapProvider` | 底图 → 定位 | `yuanshen-tiles` | 换地图 |
-| 6 | `DisplayAdapter` | 总线 → 用户 | `kongying-web`、`cli` | 换显示端 |
+| 6 | `DisplayAdapter` | 总线 → 用户 | `kongying-web`、`mihoyo-map`、`cli` | 换显示端 |
 
 ## 1. Position（唯一的数据结构）
 
@@ -356,6 +356,7 @@ class DisplayAdapter(Protocol):
 5. 用户拖动/缩放即暂停跟随；`stale=true` 时打点变灰、停止居中
 
 实现位置：`adapters/kongying-web/gipos.user.js`（纯数学可单测：`node --test 'adapters/kongying-web/*.test.js'`），
+第二个适配器 `adapters/mihoyo-map/gipos.user.js`（米哈游官方互动地图；`calibration` 按 region 标定，`layered_*` 沿用 teyvat 标定），
 本地联调用 `gipos serve` 打开 `http://127.0.0.1:8766/testpage.html`（配 `fake-leaflet.js` 模拟线性 CRS）。
 
 注入方式与边界：

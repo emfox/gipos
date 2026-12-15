@@ -1,6 +1,6 @@
 # 测试与验收
 
-> 版本 v0.5 草案 · 2026-12-12 · 对应 FR-5 / FR-11 / FR-21 / FR-22 / FR-23 / NFR-9
+> 版本 v0.6 · 2026-12-15（按真机实测回填） · 对应 FR-5 / FR-11 / FR-21 / FR-22 / FR-23 / NFR-9
 
 ## 1. 原则
 
@@ -17,7 +17,7 @@
 | L1 单元 | 纯 numpy | NCC、仿射、掩膜生成、Position 校验、配置校验、节流/迟滞 | < 10 s |
 | L2 端口集成 | 假实现或回放 | `PositionSource` × 假 MapProvider × 假 Bus；`Bus` 两种绑定同用例 | < 30 s |
 | L3 端到端 | `dir`/`synthetic` + 瓦片快照 | 采集→定位→总线→`cli` 适配器全链路 | ≤ 180 s（用 `--no-realtime` 按帧跑，不按 2 fps 节拍） |
-| L3.5 适配器 JS | node（`node --test 'adapters/kongying-web/*.test.js'`） | 纯数学 + 最小 DOM 跑通抓实例/校验/居中/拒收 | < 1 s |
+| L3.5 适配器 JS | node（`make test-js`：`node --test adapters/kongying-web/*.test.js adapters/mihoyo-map/*.test.js`） | 纯数学 + 最小 DOM 跑通抓实例/校验/居中/拒收（含强/弱信号行为与暂停/拖动） | < 1 s |
 | L4 手工 | 真游戏 + 真站点 | 见 §7 | 每次发版 |
 
 ## 3. 夹具
@@ -115,21 +115,24 @@ render(truth=(x, y), region="teyvat", span_m=360, diameter_px=218, *,
 | E2E-3 | 注入未知 frame / 未知 region / `stale=true` | 未知 frame 拒收；未知 region 收到但不居中；`stale` 不居中 |
 | E2E-4 | 断网 + 已有瓦片缓存；再叠一次"缓存目录只读" | 已缓存区域可用；只读时不写盘、不崩 |
 
-全部用例以 `pytest -m e2e` 运行，`--no-realtime`、无网络、无显示器。
+全部用例用 `unittest` 跑（`make test`；X11 用例自动起 Xvfb），`--no-realtime`、无网络、无显示器。
+当前规模：`make test` **217** 个 Python 用例（3 skip）、`make test-js` **34** 个 node 用例。
 
 
 | 需求 | 自动化测试 | 判据 |
 |---|---|---|
 | FR-1 | `test_bus_http.py`：3 客户端并发、坏 body、未知字段、413/415/400 | 全部状态码符合 interfaces.md §2.2；未知字段被忽略 |
 | FR-1 | 同一用例跑 `inproc` 与 `http` | 行为一致（R4） |
-| FR-2 | `test_adapter_leaflet.py`：≥5 点投影校验、残差超限自禁用、回环 | 视野位移 < 1 px；残差 > 0.5 px 时拒用 |
+| FR-2 | `test_adapter_web.py`（Python）+ JS 用例（`kongying-web`/`mihoyo-map` 的 `geo.test.js` / `browser-path.test.js`）：≥5 点投影校验、残差超限自禁用、回环 | 视野位移 < 1 px；残差 > 0.5 px 时拒用 |
 | FR-3 | 真实窗口 100 帧；`kill -STOP` 5 s 恢复；p95 耗时 | 尺寸恒定、p95 < 20 ms、5 s 内恢复 |
 | FR-4 | 1080p profile 用在 1440p 窗口 | 必须拒绝并提示重标定 |
 | FR-5 | `synthetic` 200 帧（open/city 各半，含遮挡/噪声/跨瓦片） | p95 ≤ 10 m，拒答 ≤ 5%，无 > 50 m |
+| FR-5 | `tests/test_locate.py::NoMinimapGateTest`（大地图/无小地图→`no_minimap`）；`tests/test_profile.py::ArrowHeadingTest`（`heading` 0/45/…/340° ±3°） | 不误发、朝向误差 ≤ 3° |
 | FR-21 | `synthetic/rotated-15`、`replay/rotation-follow` | 判 `rotation_detected` 且零发布；0° 用例判锁定 |
 | FR-22 | `synthetic/regime-switch` | ≤ 2 帧切档，无跳变，regime 字段正确 |
 | FR-23 | `mapconfig/webapp-mini.json` 解析；WebP 瓦片解码；`extend` 继承；真实 `webapp.json` 全量解析 | 全部条目（5 基座 + 37 区域）都有 id/bbox/overlaps/span，几何正确 |
-| FR-14 | `synthetic/region-continuity`、`replay/region-switch-3x` | 连续性判定不误切；10 次切换 ≥ 9 次正确、错位 0 次 |
+| FR-14 | `synthetic/region-continuity`、`replay/region-switch-3x`；真机：至冬分层地图自动切到 `layered_all` | 连续性判定不误切；切层 0 错位 |
+| FR-26 | `tests/test_cold_pipeline.py::LocalColdSearchTest`（分层参考包索引/搜索）；`bench/span_probe.py` 实测 span | 分层图层命中；span 记入 `span_params.json` |
 | FR-5 | `replay/standing-30s` | p95 ≤ 10 m，无跳变 |
 | FR-6 | 断网模式跑已缓存区域；缓存打满；坏瓦片重下 | 已缓存可用、不崩、重下成功 |
 | FR-7 | `frame↔px` 往返 10k 随机点（各 region） | 误差 ≤ 0.5 m；两处锚点坐标差 ≤ 10 m |
@@ -152,7 +155,7 @@ render(truth=(x, y), region="teyvat", span_m=360, diameter_px=218, *,
 | NFR-4 | 阶段 span 统计 | 采集 ≤50 ms、跟踪 ≤120 ms、重定位 ≤400 ms、发布 ≤5 ms |
 | NFR-6 | 8 h 回放长跑（CI 夜间，可选） | 无崩溃、fd/RSS 不增长 |
 | NFR-5 | 冷/热启动计时；冷启动看 `map.warming` 进度 | 可服务 < 2 s；有缓存首帧 < 5 s；无缓存 ≤ 60 s |
-| NFR-7 | `pytest` 内 monkeypatch socket，断言零出站 | 除瓦片 fetcher 外无连接 |
+| NFR-7 | unittest 内 monkeypatch socket，断言零出站 | 除瓦片 fetcher 外无连接 |
 | NFR-8 | 以普通用户跑全量 E2E；断言不写游戏目录、不要 root | 通过 |
 | NFR-10 | 只改一个 profile/配置项，跑同一批夹具 | 全绿（证明配置驱动成立） |
 | NFR-11 | CI matrix：3.13（+ 可选 3.14） | 全绿 |
@@ -174,9 +177,9 @@ render(truth=(x, y), region="teyvat", span_m=360, diameter_px=218, *,
 ## 6. CI 门禁
 
 ```bash
-pytest -m "not manual" -q                 # 必须全绿（含 e2e）
-pytest -m "slow" -q                       # 夜间
-ruff check / mypy --strict src            # 风格与类型
+make test                                 # 必须全绿（217 个 Python 用例，3 skip）
+make test-js                              # 34 个 node 用例（两个适配器）
+make lint                                 # compileall 语法检查
 ```
 
 架构规则的落地检查（R1/R2/R6/R8、D7/D9/D10/D13）：
