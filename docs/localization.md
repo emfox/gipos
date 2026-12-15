@@ -521,3 +521,27 @@ Experimental/Hotfix/GE 11-7/DW 11.0-13/CachyOS 全试过，同样崩。
 - 核显：Iris Xe (TGL GT2, 0x9a49)，i915；无独显时 eGPU 不加载
 - 电源：`auto-cpufreq`（EPP=performance，上限 3.4 GHz）+ `cpu-guard` 兜底，`power-profiles-daemon` 已 mask
 - 网络：WiFi + PPPoE，路径 MTU **1492**
+
+## 16. 小地图视野会随场景缩放（2026-12-15 实测，1920×1200）
+
+办公室 eGPU + 1920×1200 窗口化下重新标定（profile `1920x1200-windowed`，ROI 59,15 218×218）。
+在蒙德城外发现冷启动失败（conf 0.3–0.5），定位到**小地图的视野不是常量**：
+
+| 场景 | 像素直径 | 实测 span | 依据 |
+|---|---|---|---|
+| 蒙德城内 | 218 px | **120 m** | span 扫描：120→0.805 @正确城内坐标；150/180/240/360 全 <0.46 |
+| 蒙德城外（城东/低语森林） | 218 px | **360 m** | 120→0.575；360→0.703 @(1515,2807)；用户目视确认"出城门时地图自动缩小" |
+
+（2560×1440 时小地图 291 px，城内也是 120 m。）
+
+**引擎改动**：
+
+- `_cold_tiles(gray, timings, span=120)` 接受 span；`_step_tiled_gray` 遍历
+  `region.span_candidates` 全部 span，取最优；`_cold_start` 记录实际命中的 span
+  （修掉被 `conf["span"]` 覆盖的 bug），accept 用命中的 span 作为跟踪起始 `_last_span`
+- `_track`：当前 span 跟丢（conf < track_confidence_min）时，就近用其它 span 候选再试，
+  命中即切换（`timings["track_span_switch"]`）→ 出城缩放时不必等整图重定位
+- 模拟远距视野错配（把 `_last_span` 设 360 后在城内跟踪）→ 自切回 120，0.796 @ 760 ms
+
+实测：城内冷启动 0.796 / 11.6 s（span 120）、跟踪 ~200 ms；野外冷启动 0.703 / 11.4 s（span 360）、
+跟踪 181–373 ms。（上下班 eGPU/核显两套环境：核显昨晚有 i915 GPU hang 与反作弊崩，eGPU 稳定。）

@@ -21,7 +21,10 @@ from gipos.core.config import LocateCfg
 from gipos.locate.engine import Locator, template_px
 from gipos.maps.regions import Region
 
-from .test_locate import ProceduralTileProvider, make_profile
+try:  # 包内导入（python -m unittest tests.test_cold_pipeline）
+    from .test_locate import ProceduralTileProvider, make_profile
+except ImportError:  # discover -s tests 时模块是顶层
+    from test_locate import ProceduralTileProvider, make_profile
 
 K0 = 0.7489
 SIZE_M = 4096.0

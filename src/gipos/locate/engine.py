@@ -267,6 +267,23 @@ class Locator:
             if alt is not None and alt[0] > conf:
                 conf, margin, x, y = alt
                 timings["track_fallback_z"] = -1
+        # 小地图视野随场景变化（实测：城内 120 m → 出城 360 m）：
+        # 当前 span 跟丢时就近用其它 span 候选再试，命中即切换
+        if conf < getattr(self.cfg, "track_confidence_min", 0.65):
+            for sp in (self.region.span_candidates or ()):
+                sp = float(sp)
+                if abs(sp - span) < 1.0:
+                    continue
+                fine_m = k0_for() / 2.0 ** self.z_fine_for(sp)
+                half = int(np.ceil(min(self.cfg.v_max_mps * dt, self.cfg.jump_max_m) / fine_m)) + 4
+                if sp > 360.0:
+                    half = max(half, 60)
+                got = self._fine_at(gray, (self._last[0], self._last[1]), sp, half,
+                                    provider=self._ref_for(self.region), mode=track_mode)
+                if got is not None and got[0] > conf:
+                    conf, margin, x, y = got
+                    span = sp
+                    timings["track_span_switch"] = sp
         # 跟踪态门更严：已知自己在哪，真匹配应该很强；否则宁可重定位
         if conf < getattr(self.cfg, "track_confidence_min", 0.65) or margin < self.cfg.margin_min:
             self._on_hold()
