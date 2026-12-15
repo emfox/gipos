@@ -28,6 +28,7 @@
     pollMs: 500,
     useStream: true,
     staleAgeS: 5,
+    minConfidence: 0.55,          // 低于此置信度视为弱信号：不移动地图，箭头置灰蓝
     // 官方地图标定（米/单位）：lat=(y0-y)/mPerUnit, lng=(x-x0)/mPerUnit
     // 尺度由官方 P0 瓦片与我们参考画布做尺度搜索得 mPerUnit=1.0（峰值 0.789）；
     // x0/y0 由三个手动锚点（蒙德城 + 璃月港两次）取平均（锚点本身误差 ~±50 单位）
@@ -108,6 +109,8 @@
   // 玩家箭头（与小地图一致的青色箭头 + 白描边）；内联 SVG，不依赖外部资源
   var ARROW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 48 48">' +
     '<path d="M24 4 L41 42 L24 32.5 L7 42 Z" fill="#27d6ff" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/></svg>';
+  var ARROW_SVG_WEAK = '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 48 48">' +
+    '<path d="M24 4 L41 42 L24 32.5 L7 42 Z" fill="#7f95ab" stroke="#dfe7ee" stroke-width="2.6" stroke-linejoin="round"/></svg>';
 
   // ---------- 浏览器侧 ----------
 
@@ -175,9 +178,13 @@
 
     // 官方地图没有对外"加标记"入口：在 Leaflet 容器正中叠一个点（我们总把中心对到玩家）
     var dot = null;
+    function setArrowWeak(weak) {
+      if (dot) dot.innerHTML = weak ? ARROW_SVG_WEAK : ARROW_SVG;
+    }
     function placeDot() {
       try {
         if (!dot) return;
+        if (!dot.parentNode && document.body) document.body.appendChild(dot);   // 站点重渲染后补回
         var el = document.querySelector && document.querySelector(".leaflet-container");
         var r = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null;
         if (!r || !(r.width > 0)) return;
@@ -194,6 +201,7 @@
         dot.style.cssText = "position:fixed;width:26px;height:26px;margin:-13px 0 0 -13px;" +
           "filter:drop-shadow(0 0 2px rgba(0,0,0,.6));z-index:99998;pointer-events:none;display:none";
         dot.innerHTML = ARROW_SVG;
+        setArrowWeak(false);
         (document.body || document.documentElement).appendChild(dot);
         if (window.addEventListener) window.addEventListener("resize", placeDot);
       } catch (e) {}
@@ -258,7 +266,17 @@
         return;
       }
       var stale = !!p.stale || (typeof p.age === "number" && p.age > DEFAULTS.staleAgeS);
-      if (stale) { setPanel("信号滞后 · " + (p.age || 0).toFixed(1) + " s"); return; }
+      var weakConf = typeof p.confidence === "number" && p.confidence < DEFAULTS.minConfidence;
+      if (stale || weakConf) {
+        // 弱信号：保持上一位置，不移动地图；箭头置灰蓝（不消失）
+        if (state.lastCenter) {
+          setArrowWeak(true);
+          ensureDot();
+          placeDot();
+        }
+        setPanel(stale ? ("信号滞后 · " + (p.age || 0).toFixed(1) + " s") : ("置信度低 · " + p.confidence.toFixed(2)));
+        return;
+      }
       if (!state.following) {
         setPanel("已暂停（位置 " + p.x.toFixed(0) + ", " + p.y.toFixed(0) + "）");
         return;
@@ -269,6 +287,7 @@
       }
       var c = frameToCenter(p.x, p.y, cal);
       pushCenter(c);
+      setArrowWeak(false);
       ensureDot();
       placeDot();
       setPanel("跟随中 · " + p.x.toFixed(0) + ", " + p.y.toFixed(0) + " · conf " + (p.confidence || 0).toFixed(2));

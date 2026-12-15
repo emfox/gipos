@@ -165,3 +165,45 @@ test("暂停后点『跟随』：不会立刻再判手动移动，并重新居�
   await flush();
   assert.match(location.hash, /center=47\.4\d,112\.2\d/, "恢复后应立即推回玩家位置");
 });
+
+test("弱信号（stale/低置信度）：不移动地图，箭头置灰蓝且不清除", async () => {
+  let cur = POSITION_OK;
+  const intervals = [];
+  const location = {
+    href: "https://act.mihoyo.com/ys/app/interactive-map/index.html?lang=zh-cn#/map/2?shown_types=&center=0.00,0.00&zoom=1.00",
+    hash: "#/map/2?shown_types=&center=0.00,0.00&zoom=1.00",
+    replace(u) { this.href = String(u); const i = String(u).indexOf("#"); this.hash = i >= 0 ? String(u).slice(i) : ""; },
+  };
+  global.window = { document: null, addEventListener() {}, location };
+  global.document = { readyState: "complete", documentElement: makeEl("html"), body: makeEl("body"),
+    createElement: makeEl, getElementById: () => makeEl("div"), addEventListener() {} };
+  global.window.document = global.document;
+  global.window.__GIPOS_BUS = "http://bus.test";
+  global.setInterval = (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; };
+  global.clearInterval = () => {};
+  global.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(cur) });
+  delete require.cache[require.resolve("./gipos.user.js")];
+  require("./gipos.user.js");
+  await flush();
+  runIntervals(intervals, 500);            // 正常位置
+  await flush();
+  const goodHash = location.hash;
+  assert.match(goodHash, /center=47\.4\d,112\.2\d/);
+  const dots = () => global.document.body.children.filter((c) => c.innerHTML && c.innerHTML.indexOf("svg") >= 0);
+  assert.ok(dots().length >= 1, "应有箭头元素");
+  assert.ok(dots()[0].innerHTML.indexOf("#27d6ff") >= 0, "正常时箭头为青色");
+
+  cur = { ...POSITION_OK, x: 1300, y: 2900, stale: true, confidence: null, age: 9 };  // stale
+  runIntervals(intervals, 500);
+  await flush();
+  assert.strictEqual(location.hash, goodHash, "stale 不应移动地图");
+  assert.ok(dots()[0].innerHTML.indexOf("#7f95ab") >= 0, "stale 箭头应置灰蓝");
+  assert.match(panelText(), /信号滞后/);
+
+  cur = { ...POSITION_OK, x: 1300, y: 2900, confidence: 0.3 };  // 峰值过低
+  runIntervals(intervals, 500);
+  await flush();
+  assert.strictEqual(location.hash, goodHash, "低置信度不应移动地图");
+  assert.ok(dots()[0].innerHTML.indexOf("#7f95ab") >= 0, "低置信度箭头应置灰蓝（且不清除）");
+  assert.match(panelText(), /置信度低/);
+});
