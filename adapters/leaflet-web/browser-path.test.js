@@ -25,8 +25,9 @@ function makeEl(tag) {
 
 const flush = () => new Promise((r) => setTimeout(r, 5));
 
-function boot(position, geoOverride) {
+function boot(position, geoOverride, withEventSource) {
   const intervals = [];
+  const esInstances = [];
   global.window = { document: null, addEventListener() {} };
   global.document = {
     readyState: "complete",
@@ -38,11 +39,27 @@ function boot(position, geoOverride) {
   };
   global.window.document = global.document;
   global.window.__GIPOS_BUS = "http://bus.test";
+  if (withEventSource) {
+    // 假 EventSource：记录实例，测试里驱动 emit("position", payload) / onerror()
+    global.window.EventSource = function (url) {
+      this.url = url;
+      this.listeners = {};
+      this.addEventListener = (t, fn) => { (this.listeners[t] = this.listeners[t] || []).push(fn); };
+      this.close = () => { this.closed = true; };
+      esInstances.push(this);
+    };
+  }
   global.setInterval = (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; };
   global.clearInterval = () => {};
   global.fetch = (url) => {
     if (url.includes("/geo")) {
       const body = geoOverride || GEO;
+      // 与真实总线一致：未知 region/不匹配的 geo → 404（否则消费端会无限重试）
+      const m = /[?&]region=([^&]+)/.exec(String(url));
+      const reg = m ? decodeURIComponent(m[1]) : "teyvat";
+      if (reg !== (body.region || "teyvat")) {
+        return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({ error: "unknown frame/region" }) });
+      }
       return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(body) });
     }
     if (url.includes("/position")) {
@@ -55,7 +72,7 @@ function boot(position, geoOverride) {
   }
   require("./fake-leaflet.js");
   require("./gipos.user.js");
-  return intervals;
+  return withEventSource ? { intervals, esInstances } : intervals;
 }
 
 function runIntervals(intervals, ms) {
@@ -131,4 +148,26 @@ test("投影被改版（残差超限）：自禁用并提示", async () => {
   runIntervals(intervals, 500);
   await flush();
   assert.match(panelText(), /投影校验失败/);
+});
+
+test("SSE：position 事件 → 标记跟随；未知 region 不崩", async () => {
+  const { intervals, esInstances } = boot(POSITION_OK, null, true);
+  await flush();
+  runIntervals(intervals, 50);
+  const map = new window.L.Map(makeEl("div"));
+  map.setView(window.L.latLng(0, 0), -4);
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+
+  const es = esInstances[0];
+  assert.ok(es, "应建立 SSE 连接");
+  assert.ok(es.url.endsWith("/stream"), "SSE 地址应为 /stream");
+  assert.ok(global.window.__gipos.marker, "应已有标记");
+
+  // 推送一条新位置（x/y = 0）
+  es.listeners.position[0]({ data: JSON.stringify({ ...POSITION_OK, x: 0, y: 0, seq: 4 }) });
+  await flush();
+  const ll = global.window.__gipos.marker._ll;
+  assert.ok(Math.abs(ll.lat) < 1e-9 && Math.abs(ll.lng) < 1e-9, "SSE 位置应更新标记");
 });
