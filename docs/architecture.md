@@ -84,6 +84,7 @@ flowchart LR
 | `capture/*` | 拿到 ROI 像素 + 时间戳 | 不认游戏、不认坐标、不做窗口管理策略 |
 | `maps/*` | 瓦片、缓存与「像素 ↔ frame」换算；`maps/imageops.py` 是中立图像工具（灰度/缩放，供 locate、profile、maps 共用） | 不知道位置怎么算出来的 |
 | `sources/*` | 组合 capture + maps + 匹配算法，产出 Position | 不知道谁在消费 |
+| `locate/*` | `engine.py`：状态机/跟踪/漂移检测/精搜/换层；`cold.py`：冷启动搜索（分块 NCC、离线参考包、陆地掩膜、span 候选、`template_px`），以 Mixin 供 Locator 继承 | 不碰 adapters/总线；不按图层 id 写特例（R10） |
 | `bus/*` | 存/转最新 Position，支持多订阅；`/geo?frame=&region=` 向适配器提供标注参数（k0/center/bbox/span_candidates 等原值，不做换算） | 不做坐标换算、不做业务判断 |
 | `adapters/*` | 把 Position 变成某种呈现 | 不产生坐标、不修正坐标 |
 | `profile/*` | 标定产物的读写、适用性校验 | 不决定用哪个 profile（由配置/命令行决定） |
