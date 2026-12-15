@@ -566,3 +566,28 @@ Experimental/Hotfix/GE 11-7/DW 11.0-13/CachyOS 全试过，同样崩。
   t=15.1 跟踪态自动切 span → 120，全程连续、无跳变、conf 中位 0.848
 - 真站点（v3.yuanshen.site）回环：面板「跟随中」、绿点随走动移动、拖动暂停正常；
   偶发一次回城 23 s 降级（日志 track_fail×2 → degraded，未复现；用户接受该偶发）
+
+## 17. 只在蒙德/璃月能定位 → teyvat bbox 漏了 tilesOffset（2026-12-15 修）
+
+**现象**：换到须弥/枫丹/纳塔等区域冷启动失败（`ambiguous`），只有蒙德、璃月、层岩地下能定位。
+
+**根因**：`canvas_bbox_frame` 把画布当成 px `0..size`，但站点瓦片层实际覆盖
+**px ∈ [tilesOffset, tilesOffset+size]**（v3 源码 bounds 用 `-o+h-1e4 .. c-o+h+1e4`）。
+teyvat 的 `tilesOffset=(-17408,-10240)`，于是 bbox 整体**偏东 13.8 km / 偏北**：
+
+| | 旧 bbox（错） | 新 bbox |
+|---|---|---|
+| x | -2672 .. 20072 | **-15709 .. 7035** |
+| y | -14719 .. 5219 | **-7051 .. 12888** |
+
+**实测佐证**（twt702 瓦片 200 范围）：L12 x -36..21、y -18..30；L13 x -72..45、y -39..63。
+旧 bbox 只覆盖到正象限的一部分（蒙德/璃月恰好在里面），西侧须弥等完全不在搜索范围。
+先前的 G5 结论「tilesOffset 不参与换算」是错的（当时只测了 offset=0 的图层）。
+
+**修复**：
+- `geo.canvas_bbox_frame` 改为从 `tiles_offset` 起算；`tests/test_geo.py` 断言更新
+- 重算 `var/geo/regions.json` 的 bbox（只有 teyvat 变了；其余 tiles_offset=0）
+- 重下参考包：z=-1 **610 → 2359** 张，z=0 **2386 → 9411** 张（覆盖须弥/枫丹/纳塔等新区域）
+- 陆地过滤画布 `var/ref/land_z-4.npz` 旧缓存按旧 bbox 生成，已删除；冷启动时按新 bbox 自动重建
+  （重建那次冷启动会慢约 70 s，之后回到 5 s 左右）
+- 217 Python 测试通过

@@ -61,13 +61,15 @@ def frame_to_px(
 
 
 def canvas_bbox_frame(canvas: Canvas, frame: str = "genshin-map") -> tuple[tuple[float, float], tuple[float, float]]:
-    """画布 [0, size] 的 frame 包围盒（派生值，不手写）。
+    """画布 [tilesOffset, tilesOffset+size] 的 frame 包围盒（派生值，不手写）。
 
-    实测（G5）：站点画布原点在 latlng=(0,0)，`tilesOffset` 不参与画布↔瓦片换算，
-    因此这里也用 0..size，而不是 tilesOffset..tilesOffset+size。
+    站点的瓦片层覆盖 px ∈ [tilesOffset, tilesOffset+size]（v3 源：bounds 用
+    `-o+h-1e4 .. c-o+h+1e4`）。忽略 tilesOffset 会把 bbox 整体平移——teyvat 的
+    tilesOffset=(-17408,-10240)，此前 bbox 偏东 13.8 km，导致西侧区域（须弥等）不在搜索范围。
+    （v3 实测：twt702 L12 x -36..21、y -18..30；L13 x -72..45、y -39..63。）
     """
-    x0, y0 = 0.0, 0.0
-    x1, y1 = canvas.size[0], canvas.size[1]
+    x0, y0 = float(canvas.tiles_offset[0]), float(canvas.tiles_offset[1])
+    x1, y1 = x0 + canvas.size[0], y0 + canvas.size[1]
     # 画布像素 → frame：x = k0 * (px - center)
     fx0, fy0 = px_to_frame(x0, y1, canvas, 0, frame)  # 左下
     fx1, fy1 = px_to_frame(x1, y0, canvas, 0, frame)  # 右上

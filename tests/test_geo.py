@@ -32,13 +32,15 @@ class GeoTest(unittest.TestCase):
                 self.assertLessEqual(abs(x2 - x), 0.5)
                 self.assertLessEqual(abs(y2 - y), 0.5)
 
-    def test_canvas_bbox_uses_zero_origin(self):
-        # 实测 G5：画布原点在 latlng(0,0)，tilesOffset 不参与换算
+    def test_canvas_bbox_uses_tiles_offset(self):
+        # v3 源 bounds 用 `-o+h-1e4 .. c-o+h+1e4` → 瓦片层覆盖 px ∈ [tilesOffset, tilesOffset+size]
+        # （旧结论 G5「tilesOffset 不参与」是错的：teyvat tilesOffset=(-17408,-10240)，
+        #   忽略它会让 bbox 偏东 13.8 km、西侧区域不在搜索范围）
         (x0, y0), (x1, y1) = geo.canvas_bbox_frame(TEYVAT)
-        self.assertAlmostEqual(x0, -3568.0 * 0.7489, delta=0.5)
-        self.assertAlmostEqual(x1, (30370.0 - 3568.0) * 0.7489, delta=0.5)
-        self.assertAlmostEqual(y0, -(26624.0 - 6969.0) * 0.7489, delta=0.5)
-        self.assertAlmostEqual(y1, 6969.0 * 0.7489, delta=0.5)
+        self.assertAlmostEqual(x0, (-17408.0 - 3568.0) * 0.7489, delta=0.5)
+        self.assertAlmostEqual(x1, (30370.0 - 17408.0 - 3568.0) * 0.7489, delta=0.5)
+        self.assertAlmostEqual(y0, (6969.0 - (26624.0 - 10240.0)) * 0.7489, delta=0.5)
+        self.assertAlmostEqual(y1, (6969.0 + 10240.0) * 0.7489, delta=0.5)
 
     def test_tile_index_is_anchored_at_latlng_zero(self):
         # tile = floor(canvas/256)，与 tilesOffset 无关
