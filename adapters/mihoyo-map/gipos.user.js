@@ -190,14 +190,22 @@
         var el = document.querySelector && document.querySelector(".leaflet-container");
         var r = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null;
         if (!r || !(r.width > 0)) return;
-        // 箭头只在"地图中心 = 我们推的玩家位置"时显示：暂停（点按钮）时center没变 → 仍显示；
-        // 用户拖动地图后 center 变了 → 箭头不再代表玩家 → 隐藏
+        // 箭头按"玩家 world 坐标 − 当前地图 center"换算屏幕位置：
+        // 跟随（center=玩家）时正好在容器中心；用户拖动后箭头留在玩家的真实地图位置，
+        // 方便对照目的地（拖出容器才隐藏）。zoom 从 URL query 取，比例 2^zoom。
         var parsed = parseHash(currentHash());
-        var cur = parsed ? queryValue(parsed, "center") : "";
-        var atPlayer = !!state.lastCenter && cur === state.lastCenter;
-        dot.style.display = atPlayer ? "block" : "none";
-        dot.style.left = (r.left + r.width / 2) + "px";
-        dot.style.top = (r.top + r.height / 2) + "px";
+        var curC = parsed ? parseCenter(queryValue(parsed, "center")) : null;
+        var z = parsed ? Number(queryValue(parsed, "zoom")) : 0;
+        if (!isFinite(z)) z = 0;
+        var s = Math.pow(2, z);
+        var pc = state.lastPushed;          // {lat, lng}（最近一次接受的位置）
+        if (!curC || !pc) { dot.style.display = "none"; return; }
+        var px = r.left + r.width / 2 + (pc.lng - curC.lng) * s;
+        var py = r.top + r.height / 2 + (pc.lat - curC.lat) * s;
+        var inside = px >= r.left && px <= r.left + r.width && py >= r.top && py <= r.top + r.height;
+        dot.style.display = inside ? "block" : "none";
+        dot.style.left = px + "px";
+        dot.style.top = py + "px";
       } catch (e) { /* DOM 结构变了就静默 */ }
     }
     function ensureDot() {

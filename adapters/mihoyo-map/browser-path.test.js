@@ -240,5 +240,6 @@ test("点暂停：箭头保留并置灰蓝；拖动地图后隐藏", async () =>
   global.window.__gipos.lastPushAt = 0;
   location.hash = "#/map/2?shown_types=&center=99.00,99.00&zoom=1.00";   // 模拟用户拖动
   runIntervals(intervals, 250);
-  assert.strictEqual(dot.style.display, "none", "拖动后箭头应隐藏（中心不再代表玩家）");
+  assert.strictEqual(dot.style.display, "block", "拖动后箭头应仍可见（按玩家真实位置显示）");
+  assert.notStrictEqual(dot.style.left, "200px", "拖动后箭头不应还在中心");
 });
