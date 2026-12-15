@@ -150,9 +150,9 @@ def build_plugin(key: str, plugin: dict, ref_root: Path, cache: Path) -> dict | 
         "center": [CX, CY], "size": [30370.0, 26624.0], "tiles_offset": [-17408.0, -10240.0],
         "bbox_frame": [list(bb[:2]), list(bb[2:])], "bbox_source": "bounds",
         "aliases": [], "overlaps": ["teyvat"], "cave_mask": False,
-        "span_candidates": [120.0, 360.0, 60.0, 30.0], "enabled": True,
+        "span_candidates": [180.0, 150.0, 200.0, 120.0, 360.0, 30.0], "enabled": True,
         "zoom_range": [-3, 0], "default": False,
-        "cold": {"steps": ["tiled_gray"], "span": 120.0, "search_z": -1, "confirm_z": None,
+        "cold": {"steps": ["tiled_gray"], "span": 180.0, "search_z": -1, "confirm_z": None,
                  "conf_min": 0.55, "ratio_min": 1.0, "track_z": -1, "track_mode": "gray",
                  "layered": True},
     }

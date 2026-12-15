@@ -370,10 +370,16 @@ class Locator:
         # 冷启动试其它图层：临时清掉历史位置，否则会被"跳变确认"挡住（那是另一套假设）
         saved_last = self._last
         saved_mode = self.mode
-        ordered = sorted(
-            self.regions.items(),
-            key=lambda kv: (0 if kv[0] == self._last_region_id else 1, kv[0]),
-        )
+        def _order(kv):
+            rid, reg = kv
+            if rid == self._last_region_id:
+                return (0, rid)
+            # 分层地图（室内/地下）通常比其它大图层更可能命中：先试它
+            if (getattr(reg, "cold", None) or {}).get("layered") or rid == "layered_all":
+                return (1, rid)
+            return (2, rid)
+
+        ordered = sorted(self.regions.items(), key=_order)
         for rid, region in ordered:
             if rid == current.id or not region.enabled or tried >= limit - 1:
                 continue
@@ -382,6 +388,7 @@ class Locator:
                 # 用离线参考探测该图层（不建 z_sweep 画布：那要 50–80 秒）
                 saved_region = self.region
                 self.region = region
+                got_span = float((getattr(region, "cold", None) or {}).get("span", 120.0))
                 try:
                     cold_cfg = getattr(region, "cold", None) or {}
                     if "tiled_gray" in (cold_cfg.get("steps") or []) or region.id == "teyvat":
@@ -391,6 +398,7 @@ class Locator:
                             out = self._cold_tiles(gray, timings, float(sp))
                             if out is not None and (got is None or out[0] > got[0]):
                                 got = out
+                                got_span = float(sp)
                     else:
                         got = self._cold_underground(gray, timings)
                 except Exception:
@@ -402,7 +410,7 @@ class Locator:
                                or (getattr(self.cfg, "cold_confidence_min", 0.60) if region.id == "teyvat"
                                    else getattr(self.cfg, "cold_confidence_min", 0.70)))
                 if got is not None and got[0] >= thresh:
-                    alt = LocateResult(got[1], got[2], region.id, 120.0, got[0], 0.0, "hit", timings, {})
+                    alt = LocateResult(got[1], got[2], region.id, got_span, got[0], 0.0, "hit", timings, {})
                     if best is None or alt.confidence > best.confidence:
                         best = alt
                 continue
