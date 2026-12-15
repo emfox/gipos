@@ -717,8 +717,10 @@ class Locator:
             for px in xs:
                 cx, cy = self.region.px_to_frame(px + tile // 2, py + tile // 2, -1)
                 c4x, c4y = self.region.frame_to_px(cx, cy, -4)
-                r4 = int((c4y - land_origin[1]) / 8)
-                c4 = int((c4x - land_origin[0]) / 8)
+                # land_valid 与 c4x/c4y 同为 z=-4 像素坐标（build_canvas(-4) 的 origin）——
+                # 之前这里多除了 8 → 索引到别处：蒙德/璃月只剩 0.17 侥幸过阈值，须弥/至冬被过滤掉
+                r4 = int(c4y - land_origin[1])
+                c4 = int(c4x - land_origin[0])
                 h4 = tile // 8
                 patch = land_valid[max(0, r4):r4 + h4, max(0, c4):c4 + h4]
                 if patch.size == 0 or patch.mean() < 0.15:
