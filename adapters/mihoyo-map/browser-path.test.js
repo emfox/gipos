@@ -147,3 +147,21 @@ test("位置超出图层范围：不移动地图", async () => {
   assert.match(location.hash, /center=0\.00,0\.00/, "越界不应改 center");
   assert.match(panelText(), /超出该图层范围/);
 });
+
+test("暂停后点『跟随』：不会立刻再判手动移动，并重新居中", async () => {
+  const { intervals, location } = boot(POSITION_OK);
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+  global.window.__gipos.lastPushAt = 0;
+  location.hash = "#/map/2?shown_types=&center=100.00,200.00&zoom=1.00";
+  runIntervals(intervals, 250);
+  assert.strictEqual(global.window.__gipos.following, false, "手动拖动后应暂停");
+  const btn = global.document.body.children[0].children[2];
+  btn.onclick();
+  assert.strictEqual(global.window.__gipos.following, true, "点按钮后应恢复");
+  runIntervals(intervals, 250);          // 监控定时器
+  assert.strictEqual(global.window.__gipos.following, true, "恢复后不应立刻又被判手动移动");
+  await flush();
+  assert.match(location.hash, /center=11\.4\d,32\.7\d/, "恢复后应立即推回玩家位置");
+});

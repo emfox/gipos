@@ -143,8 +143,18 @@
       btn.onclick = function () {
         state.following = !state.following;
         btn.textContent = state.following ? "暂停" : "跟随";
-        if (state.following) setPanel("恢复跟随…");
-        else setPanel("已暂停跟随");
+        if (state.following) {
+          // 先对齐当前 URL 的 center，否则监控会把"上次手动拖动后的 center"再当成一次手动移动
+          var parsed = parseHash(currentHash());
+          if (parsed) state.lastCenter = queryValue(parsed, "center");
+          state.lastPushAt = Date.now();
+          if (state.lastPushed) pushCenter(state.lastPushed);
+          placeDot();
+          setPanel("恢复跟随…");
+        } else {
+          placeDot();
+          setPanel("已暂停跟随");
+        }
       };
       root.appendChild(text);
       root.appendChild(document.createElement("br"));
@@ -155,6 +165,50 @@
 
     function currentHash() {
       return (typeof window !== "undefined" && window.location && window.location.hash) || "";
+    }
+
+    // 官方地图没有对外"加标记"入口：在 Leaflet 容器正中叠一个点（我们总把中心对到玩家）
+    var dot = null;
+    function placeDot() {
+      try {
+        if (!dot) return;
+        var el = document.querySelector && document.querySelector(".leaflet-container");
+        var r = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null;
+        if (!r || !(r.width > 0)) return;
+        dot.style.display = state.following && state.lastCenter ? "block" : "none";
+        dot.style.left = (r.left + r.width / 2) + "px";
+        dot.style.top = (r.top + r.height / 2) + "px";
+      } catch (e) { /* DOM 结构变了就静默 */ }
+    }
+    function ensureDot() {
+      try {
+        if (dot) { placeDot(); return; }
+        dot = document.createElement("div");
+        dot.id = "gipos-dot";
+        dot.style.cssText = "position:fixed;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;" +
+          "background:#19d3ff;border:2px solid #fff;box-shadow:0 0 4px rgba(0,0,0,.6);z-index:99998;" +
+          "pointer-events:none;display:none";
+        (document.body || document.documentElement).appendChild(dot);
+        if (window.addEventListener) window.addEventListener("resize", placeDot);
+      } catch (e) {}
+      placeDot();
+    }
+
+    function pushCenter(c) {
+      var hash = currentHash();
+      var parsed = parseHash(hash);
+      if (!parsed || !parsed.mapId) return false;
+      var cs = formatCenter(c);
+      if (cs !== queryValue(parsed, "center")) {
+        state.lastCenter = cs;
+        state.lastPushAt = Date.now();
+        var nh = hashWithCenter(hash, cs);
+        if (nh) navigate(nh);
+      } else {
+        state.lastCenter = cs;
+      }
+      state.lastPushed = c;
+      return true;
     }
 
     function navigate(hash) {
@@ -180,6 +234,7 @@
       }
       state.following = false;
       panel.btn.textContent = "跟随";
+      placeDot();
       setPanel("已暂停跟随（检测到你手动移动了地图）");
     }
 
@@ -207,16 +262,9 @@
         return;
       }
       var c = frameToCenter(p.x, p.y, cal);
-      var cs = formatCenter(c);
-      if (cs !== queryValue(parsed, "center")) {
-        state.lastCenter = cs;
-        state.lastPushAt = Date.now();
-        var nh = hashWithCenter(hash, cs);
-        if (nh) navigate(nh);
-      } else {
-        state.lastCenter = cs;
-      }
-      state.lastPushed = c;
+      pushCenter(c);
+      ensureDot();
+      placeDot();
       setPanel("跟随中 · " + p.x.toFixed(0) + ", " + p.y.toFixed(0) + " · conf " + (p.confidence || 0).toFixed(2));
     }
 
