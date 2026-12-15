@@ -56,6 +56,8 @@ class GenshinSource:
             from pathlib import Path
 
             self._locator.region_memo_path = str(Path("var/geo/last_region.txt"))
+            self._locator.span_memo_path = str(Path("var/geo/last_span.txt"))
+            self._locator._load_span_memo()
         except Exception:
             pass
         self.state = "waiting_window"

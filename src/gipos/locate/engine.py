@@ -135,6 +135,8 @@ class Locator:
         self._last: tuple[float, float, float] | None = None  # x, y, ts_mono
         self._rgb: np.ndarray | None = None                   # 当前彩色帧（色度步骤用）
         self.region_memo_path: str | None = None              # 上次成功图层记忆（CLI 注入）
+        self.span_memo_path: str | None = None                # 上次成功的 span/位置（跨重启；CLI 注入）
+        self._span_memo: dict[str, float] = {}                 # region_id -> 上次成功用的 span
         self._relocate_after: float = 0.0                     # 重定位退避截止（monotonic）
         self._relocate_backoff: float = 1.0                   # 当前退避时长（翻倍增长）
         self._last_hint: tuple[float, float] | None = None      # 跟丢前的上一位置（供局部粗搜）
@@ -549,6 +551,8 @@ class Locator:
         spans = list(self.region.span_candidates or (120.0,))
         # 上一帧用的 span（跟丢前的）优先——通常就是当前场景的档
         last_span = getattr(self, "_last_span", None)
+        if last_span is None:
+            last_span = self._span_memo.get(self.region.id)
         if last_span:
             spans.sort(key=lambda s: 0 if abs(float(s) - float(last_span)) < 1e-6 else 1)
         cands = []
@@ -905,10 +909,36 @@ class Locator:
         self._maybe_check_rotation(gray, gray, x, y, span)
         return LocateResult(x, y, self.region.id, span, conf, margin, "hit", timings, {})
 
+    def _load_span_memo(self) -> None:
+        if not self.span_memo_path:
+            return
+        from pathlib import Path
+
+        p = Path(self.span_memo_path)
+        if not p.exists():
+            return
+        try:
+            for line in p.read_text(encoding="utf-8").splitlines():
+                parts = line.split()
+                if len(parts) == 2:
+                    self._span_memo[parts[0]] = float(parts[1])
+        except Exception:
+            pass
+
     def _accept(self, x: float, y: float, conf: float, span: float) -> None:
         self._last = (x, y, time.monotonic())
         self._last_hint = None
         self._last_span = span
+        if self._span_memo.get(self.region.id) != span:
+            self._span_memo[self.region.id] = float(span)
+            if self.span_memo_path:
+                from pathlib import Path
+
+                try:
+                    Path(self.span_memo_path).write_text(
+                        "\n".join(f"{k} {v:.1f}" for k, v in self._span_memo.items()), encoding="utf-8")
+                except Exception:
+                    pass
         self._track_failures = 0
         self._last_region_id = self.region.id
         if self.region_memo_path:
