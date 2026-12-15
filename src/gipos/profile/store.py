@@ -49,6 +49,7 @@ class Profile:
     ui_scale: float | None = None
     diameter_px: int = 0
     usable_ring: tuple[float, float] = (0.20, 0.85)
+    span_m: float | None = None          # 小地图视野（米）：随分辨率/UI 比例变化（实测 291px→120m，218px→360m）
     rotation_mode: str = "unknown"
     rotation_checked_at: str | None = None
     mask_path: str = "mask.png"
@@ -79,6 +80,7 @@ class Profile:
             "minimap": {
                 "diameter_px": self.diameter_px or self.roi.w,
                 "usable_ring": list(self.usable_ring),
+                "span_m": self.span_m,
                 "rotation_mode": self.rotation_mode,
                 "rotation_checked_at": self.rotation_checked_at,
             },
@@ -169,6 +171,7 @@ def load_profile(
         ui_scale=applies.get("ui_scale"),
         diameter_px=int(minimap.get("diameter_px") or roi.w),
         usable_ring=tuple(float(v) for v in (minimap.get("usable_ring") or (0.20, 0.85))),  # type: ignore[arg-type]
+        span_m=(float(minimap["span_m"]) if minimap.get("span_m") is not None else None),
         rotation_mode=str(minimap.get("rotation_mode") or "unknown"),
         rotation_checked_at=minimap.get("rotation_checked_at"),
         mask_path=str(mask.get("path") or "mask.png"),

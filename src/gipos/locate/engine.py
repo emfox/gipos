@@ -402,7 +402,7 @@ class Locator:
     def _cold_cfg(self) -> dict:
         """读该图层的冷启动流程配置（regions.json 的 cold 字段）。"""
         cold = getattr(self.region, "cold", None) or {}
-        return {
+        cfg = {
             "steps": list(cold.get("steps") or (["tiled_gray"] if self.region.id == "teyvat" else [])),
             "span": float(cold.get("span") or 120.0),
             "search_z": int(cold.get("search_z", -1)),
@@ -410,6 +410,12 @@ class Locator:
             "conf_min": float(cold.get("conf_min", 0.60)),
             "ratio_min": float(cold.get("ratio_min", 1.0)),
         }
+        # 小地图视野随分辨率/UI 比例变化 → profile 可覆盖默认图层的 span
+        prof = getattr(self, "profile", None) or getattr(self, "_profile", None)
+        if prof is not None and getattr(prof, "span_m", None):
+            if self.region.id == getattr(prof, "region_default", "teyvat"):
+                cfg["span"] = float(prof.span_m)
+        return cfg
 
     def _cold_ctx(self, gray, conf):
         from ..maps.canvas import build_canvas_rgb
@@ -483,10 +489,14 @@ class Locator:
         return [(float(v), float(fx), float(fy), name, v2)]
 
     def _step_tiled_gray(self, ctx):
-        out = self._cold_tiles(ctx["gray"], {})
-        if out is None:
-            return []
-        return [(float(out[0]), float(out[1]), float(out[2]), "gated", 0.0)]
+        """分块灰度搜索：对图层的每个 span 候选都跑一次（视野会随场景变化）。"""
+        cands = []
+        for span in (self.region.span_candidates or (120.0,)):
+            out = self._cold_tiles(ctx["gray"], {}, span=float(span))
+            if out is None:
+                continue
+            cands.append((float(out[0]), float(out[1]), float(out[2]), f"gated_{span:.0f}", 0.0))
+        return cands
 
     def _cold_start(self, gray, timings):
         conf = self._cold_cfg()
@@ -507,8 +517,13 @@ class Locator:
         best = cands[0]
         ratio = best[0] / max(1e-6, best[4])
         timings["cold_step"] = best[3]
+        try:
+            if best[3].startswith("gated_"):
+                timings["cold_span"] = float(best[3].split("_", 1)[1])
+        except Exception:
+            pass
         timings["cold_ratio"] = round(ratio, 2)
-        timings["cold_span"] = conf["span"]
+        timings.setdefault("cold_span", conf["span"])   # 步骤已记录实际命中的 span 时不要覆盖
         timings["cold_z"] = conf["search_z"]
         if best[0] < conf["conf_min"] or ratio < conf["ratio_min"]:
             return None
@@ -619,7 +634,7 @@ class Locator:
             return None
         return (best[0], best[1], best[2])
 
-    def _cold_tiles(self, gray: np.ndarray, timings: dict[str, float]):
+    def _cold_tiles(self, gray: np.ndarray, timings: dict[str, float], span: float = 120.0):
         """离线参考分块冷启动：z=-4 陆地过滤 → z=-1 OpenCV 分块匹配 → top-k。"""
         import cv2
 
@@ -659,7 +674,7 @@ class Locator:
         px1, py1 = self.region.frame_to_px(fx1, fy1, -1)
         xs = np.arange(min(px0, px1), max(px0, px1), tile)
         ys = np.arange(min(py0, py1), max(py0, py1), tile)
-        tp1 = template_px(120.0, -1)
+        tp1 = template_px(span, -1)
         tpl = resize_for_match(gray, tp1, tp1)
         base_mask = getattr(self, "_frame_mask", None)
         mm = resize_mask(base_mask if base_mask is not None else self.mask, tp1, tp1) > 0.5
@@ -695,7 +710,7 @@ class Locator:
         # 候选先用 z=-1（离线参考，磁盘）验证；只对最佳做一次 z=0 精确认（避免联网拉一片瓦片）
         pre = None
         for _v, fx, fy in hits[: int(getattr(self.cfg, "cold_topk", 5))]:
-            got = self._fine_at(gray, (fx, fy), 120.0, 6, z_override=-1, provider=self._ref)
+            got = self._fine_at(gray, (fx, fy), span, 6, z_override=-1, provider=self._ref)
             if got is None:
                 continue
             if pre is None or got[0] > pre[0]:
@@ -704,7 +719,7 @@ class Locator:
             return None
         best = pre
         # z=0 只是"锦上添花"：缺瓦片时按 0.8s 超时快速失败，绝不拖住冷启动
-        got = self._fine_at(gray, (pre[1], pre[2]), 120.0, 6, timeout=0.8, provider=self._ref)
+        got = self._fine_at(gray, (pre[1], pre[2]), span, 6, timeout=0.8, provider=self._ref)
         if got is not None and got[0] >= pre[0] - 0.05:
             best = (got[0], got[2], got[3])
         timings["cold_tiles"] = (time.perf_counter() - t0_total) * 1000
@@ -722,7 +737,7 @@ class Locator:
                 cold = None
             if cold is not None and cold[0] >= self._cold_cfg()["conf_min"]:
                 timings["total"] = (time.perf_counter() - t_start) * 1000
-                self._accept(cold[1], cold[2], cold[0], self._cold_cfg()["span"])
+                self._accept(cold[1], cold[2], cold[0], float(timings.get("cold_span", self._cold_cfg()["span"])))
                 self.mode = "tracking"
                 self._stats["hits"] += 1
                 return LocateResult(cold[1], cold[2], self.region.id, self._cold_cfg()["span"], cold[0], 0.0, "hit", timings, {})
