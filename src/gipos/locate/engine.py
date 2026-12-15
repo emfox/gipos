@@ -383,14 +383,24 @@ class Locator:
                 saved_region = self.region
                 self.region = region
                 try:
-                    got = (self._cold_tiles(gray, timings, t_start) if region.id == "teyvat"
-                           else self._cold_underground(gray, timings))
+                    cold_cfg = getattr(region, "cold", None) or {}
+                    if "tiled_gray" in (cold_cfg.get("steps") or []) or region.id == "teyvat":
+                        # 主图层 / 分层地图（chunk 烘焙成瓦片）：逐 span 候选跑分块搜索，取最高
+                        got = None
+                        for sp in (region.span_candidates or [120.0]):
+                            out = self._cold_tiles(gray, timings, float(sp))
+                            if out is not None and (got is None or out[0] > got[0]):
+                                got = out
+                    else:
+                        got = self._cold_underground(gray, timings)
                 except Exception:
                     got = None
                 finally:
                     self.region = saved_region
-                thresh = (getattr(self.cfg, "cold_confidence_min", 0.60) if region.id == "teyvat"
-                          else getattr(self.cfg, "cold_confidence_min", 0.70))
+                cold_cfg = getattr(region, "cold", None) or {}
+                thresh = float(cold_cfg.get("conf_min")
+                               or (getattr(self.cfg, "cold_confidence_min", 0.60) if region.id == "teyvat"
+                                   else getattr(self.cfg, "cold_confidence_min", 0.70)))
                 if got is not None and got[0] >= thresh:
                     alt = LocateResult(got[1], got[2], region.id, 120.0, got[0], 0.0, "hit", timings, {})
                     if best is None or alt.confidence > best.confidence:
@@ -674,6 +684,10 @@ class Locator:
         from ..maps.offline import OfflineTileProvider
         from ..maps.regions import load_regions_json  # noqa: F401  (保持依赖显式)
 
+        # 按当前图层取参考包（分层地图等各自有目录）；取不到再退回已有 provider
+        _ref = self._ref_for(self.region)
+        if _ref is not None:
+            self._ref = _ref
         if getattr(self, "_ref", None) is None:
             from pathlib import Path
 
@@ -722,14 +736,16 @@ class Locator:
                 r4 = int(c4y - land_origin[1])
                 c4 = int(c4x - land_origin[0])
                 h4 = tile // 8
-                patch = land_valid[max(0, r4):r4 + h4, max(0, c4):c4 + h4]
-                if patch.size == 0 or patch.mean() < 0.15:
-                    continue
+                layered = bool((getattr(self.region, "cold", None) or {}).get("layered"))
+                if not layered:
+                    patch = land_valid[max(0, r4):r4 + h4, max(0, c4):c4 + h4]
+                    if patch.size == 0 or patch.mean() < 0.15:
+                        continue
                 try:
                     win = _bw(self.region, self._ref, -1, (cx, cy), tile // 2)
                 except Exception:
                     continue
-                if win.tiles_ok < 4 or win.image.shape[0] <= tp1:
+                if win.tiles_ok < (1 if layered else 4) or win.image.shape[0] <= tp1:
                     continue
                 res = cv2.matchTemplate(win.image, tpl_filled, cv2.TM_CCOEFF_NORMED)
                 _mn, mx, _ml, ml = cv2.minMaxLoc(res)
