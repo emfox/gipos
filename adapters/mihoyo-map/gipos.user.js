@@ -34,7 +34,7 @@
     calibration: {
       // bbox 取自 regions.json（frame 米）；x0/y0 由蒙德城标定点求得
       teyvat: {
-        mapId: 2, x0: 1178.92, y0: 2898.44, mPerUnit: 1.0,
+        mapId: 2, x0: 1146.68, y0: 2932.01, mPerUnit: 1.0,
         minX: -2672.0752, maxX: 20072.0178, minY: -14719.6295, maxY: 5219.0841,
       },
     },

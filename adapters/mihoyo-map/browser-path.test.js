@@ -70,7 +70,7 @@ test("位置 → 改 URL center → 面板文案", async () => {
   await flush();
   runIntervals(intervals, 500);            // /position 轮询
   await flush();
-  assert.match(location.hash, /center=2\.4\d,84\.0\d/, `hash=${location.hash}`);
+  assert.match(location.hash, /center=36\.0\d,116\.3\d/, `hash=${location.hash}`);
   assert.match(location.hash, /zoom=1\.00/, "应保留 zoom");
   assert.match(location.hash, /shown_types=/, "应保留其它参数");
   assert.match(panelText(), /跟随中/);
@@ -163,5 +163,5 @@ test("暂停后点『跟随』：不会立刻再判手动移动，并重新居�
   runIntervals(intervals, 250);          // 监控定时器
   assert.strictEqual(global.window.__gipos.following, true, "恢复后不应立刻又被判手动移动");
   await flush();
-  assert.match(location.hash, /center=2\.4\d,84\.0\d/, "恢复后应立即推回玩家位置");
+  assert.match(location.hash, /center=36\.0\d,116\.3\d/, "恢复后应立即推回玩家位置");
 });
