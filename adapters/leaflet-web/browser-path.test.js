@@ -171,3 +171,48 @@ test("SSE：position 事件 → 标记跟随；未知 region 不崩", async () =
   const ll = global.window.__gipos.marker._ll;
   assert.ok(Math.abs(ll.lat) < 1e-9 && Math.abs(ll.lng) < 1e-9, "SSE 位置应更新标记");
 });
+
+test("弱信号（stale/低置信度）：不移动地图，箭头灰蓝", async () => {
+  const intervals = boot({ ...POSITION_OK, stale: true, confidence: null, age: 9 });
+  await flush();
+  runIntervals(intervals, 50);
+  const map = new window.L.Map(makeEl("div"));
+  map.setView(window.L.latLng(0, 0), -4);
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+  assert.strictEqual(map._ll.lat, 0, "stale 不应移动地图");
+  const st = global.window.__gipos;
+  assert.ok(st.marker, "应有箭头");
+  assert.strictEqual(st.marker._ll.lat, 0, "stale 不应移动箭头位置");
+  const html = st.marker.options.icon && st.marker.options.icon.options
+    ? String(st.marker.options.icon.options.html) : "";
+  assert.ok(html.indexOf("#7f95ab") >= 0, "stale 箭头应置灰蓝");
+  assert.match(panelText(), /信号滞后/);
+});
+
+test("低置信度：不移动地图", async () => {
+  const intervals = boot({ ...POSITION_OK, confidence: 0.3 });
+  await flush();
+  runIntervals(intervals, 50);
+  const map = new window.L.Map(makeEl("div"));
+  map.setView(window.L.latLng(0, 0), -4);
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+  assert.strictEqual(map._ll.lat, 0, "低置信度不应移动地图");
+  assert.match(panelText(), /置信度低/);
+});
+
+test("位置超出图层 bbox：不移动地图", async () => {
+  const intervals = boot({ ...POSITION_OK, x: 50000, y: -50000 });
+  await flush();
+  runIntervals(intervals, 50);
+  const map = new window.L.Map(makeEl("div"));
+  map.setView(window.L.latLng(0, 0), -4);
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+  assert.strictEqual(map._ll.lat, 0, "越界不应移动地图");
+  assert.match(panelText(), /超出该图层范围/);
+});

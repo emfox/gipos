@@ -26,6 +26,7 @@
     geoTimeoutMs: 2000,
     projectionTolerancePx: 0.5,
     staleAgeS: 5,
+    minConfidence: 0.55,
   };
 
   // ---------- 纯数学（可在 Node 里单测） ----------
@@ -83,6 +84,8 @@
   // 玩家箭头（与小地图一致的青色箭头 + 白描边）；内联 SVG，不依赖外部资源
   var ARROW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 48 48">' +
     '<path d="M24 4 L41 42 L24 32.5 L7 42 Z" fill="#27d6ff" stroke="#ffffff" stroke-width="2.6" stroke-linejoin="round"/></svg>';
+  var ARROW_SVG_WEAK = '<svg xmlns="http://www.w3.org/2000/svg" width="26" height="26" viewBox="0 0 48 48">' +
+    '<path d="M24 4 L41 42 L24 32.5 L7 42 Z" fill="#7f95ab" stroke="#dfe7ee" stroke-width="2.6" stroke-linejoin="round"/></svg>';
 
   // ---------- 浏览器侧 ----------
 
@@ -269,13 +272,21 @@
     }
 
     var arrowHeading = null;
-    function setArrowHeading(deg) {
-      deg = ((Number(deg) % 360) + 360) % 360;
-      if (arrowHeading !== null && Math.abs(arrowHeading - deg) < 3) return;
-      arrowHeading = deg;
+    var arrowWeak = false;
+    function setArrowHeading(deg) { setArrow(deg, arrowWeak); }
+    function setArrow(deg, weak) {
+      var d = (deg === null || deg === undefined || !isFinite(deg)) ? arrowHeading
+        : (((Number(deg) % 360) + 360) % 360);
+      var w = weak === true;
+      if (d === arrowHeading && w === arrowWeak) return;
+      arrowHeading = d;
+      arrowWeak = w;
       try {
         if (!state.marker || !window.L.divIcon || !window.L.marker || !state.marker.setIcon) return;
-        var html = ARROW_SVG.replace("<svg ", '<svg style="transform:rotate(' + deg.toFixed(1) + 'deg);transform-origin:50% 50%;" ');
+        var svg = w ? ARROW_SVG_WEAK : ARROW_SVG;
+        var html = (d === null || d === undefined)
+          ? svg
+          : svg.replace("<svg ", '<svg style="transform:rotate(' + d.toFixed(1) + 'deg);transform-origin:50% 50%;" ');
         state.marker.setIcon(window.L.divIcon({
           className: "gipos-arrow", html: html, iconSize: [26, 26], iconAnchor: [13, 13],
         }));
@@ -298,16 +309,29 @@
         return;
       }
       var ll = frameToLatLng(p.x, p.y, state.geo.k0_m_per_px);
+      var stale = !!p.stale || (typeof p.age === "number" && p.age > DEFAULTS.staleAgeS);
+      var weakConf = typeof p.confidence === "number" && p.confidence < DEFAULTS.minConfidence;
+      if (stale || weakConf) {
+        // 与 mihoyo-map 一致：弱信号不移动地图；箭头保留并置灰蓝（不消失）
+        setArrow(p.heading, true);
+        setPanel(stale ? ("信号滞后 · " + (p.age || 0).toFixed(1) + " s") : ("置信度低 · " + p.confidence.toFixed(2)));
+        return;
+      }
+      // 位置超出该图层范围（/geo 的 bbox_frame）→ 不移动，避免跳到地图外黑区
+      var bb = state.geo.bbox_frame;
+      if (bb && (p.x < bb[0][0] || p.x > bb[1][0] || p.y < bb[0][1] || p.y > bb[1][1])) {
+        setArrow(p.heading, true);
+        setPanel("位置超出该图层范围：(" + p.x.toFixed(0) + ", " + p.y.toFixed(0) + ")，不移动地图", true);
+        return;
+      }
       if (typeof p.heading === "number" && isFinite(p.heading)) {
         setArrowHeading(p.heading);
       }
-      var stale = !!p.stale || (typeof p.age === "number" && p.age > DEFAULTS.staleAgeS);
       try {
-        if (state.marker.setOpacity) state.marker.setOpacity(stale ? 0.45 : 1);
-        if (state.marker.setStyle) state.marker.setStyle({ color: stale ? "#888" : "#2d7" });
+        if (state.marker.setOpacity) state.marker.setOpacity(1);
+        if (state.marker.setStyle) state.marker.setStyle({ color: "#2d7" });
         state.marker.setLatLng(ll);
       } catch (e) { /* 站点改版时 marker API 可能变，忽略 */ }
-      if (stale) { setPanel("信号滞后 · " + (p.age || 0).toFixed(1) + " s"); return; }
       if (!state.following) { setPanel("已暂停（位置 " + p.x.toFixed(0) + ", " + p.y.toFixed(0) + "）"); return; }
       state.map.setView(ll, state.map.getZoom(), { animate: false });
       setPanel("跟随中 · " + p.x.toFixed(0) + ", " + p.y.toFixed(0) + " · conf " + (p.confidence || 0).toFixed(2));
