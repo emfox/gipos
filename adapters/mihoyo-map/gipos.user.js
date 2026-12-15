@@ -275,7 +275,9 @@
       if (!p || p.empty) { setPanel("等待第一个位置…"); return; }
       if (p.frame !== "genshin-map") { fail("不支持的坐标系：" + p.frame); return; }
       var region = p.region || "teyvat";
-      var cal = DEFAULTS.calibration[region];
+      // 分层地图（室内/地下/天空，layered_*）与地表共用同一套 frame 坐标 → 标定沿用 teyvat
+      var cal = DEFAULTS.calibration[region]
+        || (String(region).indexOf("layered") === 0 ? DEFAULTS.calibration.teyvat : null);
       if (!cal) { setPanel("该地图层暂不支持：" + region, true); return; }
       var hash = currentHash();
       var parsed = parseHash(hash);
