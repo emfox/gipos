@@ -13,6 +13,11 @@
   CircleMarker.prototype.setStyle = function (o) { Object.assign(this.options, o); return this; };
   CircleMarker.prototype.addTo = function (map) { this._map = map; map._marker = this; map.render(); return this; };
 
+  function Marker(ll, opts) { this._ll = ll; this.options = opts || {}; }
+  Marker.prototype.setLatLng = function (ll) { this._ll = ll; return this; };
+  Marker.prototype.setOpacity = function (o) { this._opacity = o; return this; };
+  Marker.prototype.addTo = function (map) { this._map = map; map._marker = this; map.render(); return this; };
+
   function Map(el) {
     this._el = el;
     this._zoom = -4;
@@ -51,6 +56,8 @@
     Map: Map,
     latLng: function (lat, lng) { return new LatLng(lat, lng); },
     circleMarker: function (ll, opts) { return new CircleMarker(ll, opts); },
+    marker: function (ll, opts) { return new Marker(ll, opts); },
+    divIcon: function (opts) { return { options: opts || {} }; },
   };
   window.__fakeLeaflet = { CENTER: CENTER };
 })();

@@ -79,6 +79,13 @@
     return geo.region === region;
   }
 
+
+  // 玩家箭头（与小地图一致的青色箭头 + 白描边）；内联 SVG，不依赖外部资源
+  var ARROW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">' +
+    '<path d="M24 4 L41 42 L24 32.5 L7 42 Z" fill="#27d6ff" stroke="#ffffff" ' +
+    'stroke-width="2.6" stroke-linejoin="round"/></svg>';
+  var ARROW_URI = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(ARROW_SVG);
+
   // ---------- 浏览器侧 ----------
 
   function start() {
@@ -157,9 +164,21 @@
 
     function onMapReady() {
       try {
-        state.marker = window.L.circleMarker(window.L.latLng(0, 0), {
-          radius: 6, color: "#2d7", weight: 2, fillOpacity: 0.6,
-        }).addTo(state.map);
+        if (window.L.marker && window.L.divIcon) {
+          // 用青色箭头（与游戏小地图一致）
+          state.marker = window.L.marker(window.L.latLng(0, 0), {
+            icon: window.L.divIcon({
+              className: "gipos-arrow",
+              html: '<img src="' + ARROW_URI + '" alt="" style="width:26px;height:26px;display:block">',
+              iconSize: [26, 26],
+              iconAnchor: [13, 13],
+            }),
+          }).addTo(state.map);
+        } else {
+          state.marker = window.L.circleMarker(window.L.latLng(0, 0), {
+            radius: 6, color: "#2d7", weight: 2, fillOpacity: 0.6,
+          }).addTo(state.map);
+        }
         state.map.on("dragstart", function () { state.following = false; setPanel("已暂停跟随（拖动）"); });
         state.map.on("zoomstart", function () { state.following = false; setPanel("已暂停跟随（缩放）"); });
       } catch (e) {
@@ -269,7 +288,8 @@
       var ll = frameToLatLng(p.x, p.y, state.geo.k0_m_per_px);
       var stale = !!p.stale || (typeof p.age === "number" && p.age > DEFAULTS.staleAgeS);
       try {
-        state.marker.setStyle({ color: stale ? "#888" : "#2d7" });
+        if (state.marker.setOpacity) state.marker.setOpacity(stale ? 0.45 : 1);
+        if (state.marker.setStyle) state.marker.setStyle({ color: stale ? "#888" : "#2d7" });
         state.marker.setLatLng(ll);
       } catch (e) { /* 站点改版时 marker API 可能变，忽略 */ }
       if (stale) { setPanel("信号滞后 · " + (p.age || 0).toFixed(1) + " s"); return; }

@@ -103,6 +103,13 @@
     return "#" + parsed.route + "?" + pairs.map(function (kv) { return kv[0] + "=" + kv[1]; }).join("&");
   }
 
+
+  // 玩家箭头（与小地图一致的青色箭头 + 白描边）；内联 SVG，不依赖外部资源
+  var ARROW_SVG = '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 48 48">' +
+    '<path d="M24 4 L41 42 L24 32.5 L7 42 Z" fill="#27d6ff" stroke="#ffffff" ' +
+    'stroke-width="2.6" stroke-linejoin="round"/></svg>';
+  var ARROW_URI = "data:image/svg+xml;charset=utf-8," + encodeURIComponent(ARROW_SVG);
+
   // ---------- 浏览器侧 ----------
 
   function start() {
@@ -185,9 +192,9 @@
         if (dot) { placeDot(); return; }
         dot = document.createElement("div");
         dot.id = "gipos-dot";
-        dot.style.cssText = "position:fixed;width:12px;height:12px;margin:-6px 0 0 -6px;border-radius:50%;" +
-          "background:#19d3ff;border:2px solid #fff;box-shadow:0 0 4px rgba(0,0,0,.6);z-index:99998;" +
-          "pointer-events:none;display:none";
+        dot.style.cssText = "position:fixed;width:26px;height:26px;margin:-13px 0 0 -13px;" +
+          "background:url(\"" + ARROW_URI + "\") center/26px 26px no-repeat;" +
+          "filter:drop-shadow(0 0 2px rgba(0,0,0,.6));z-index:99998;pointer-events:none;display:none";
         (document.body || document.documentElement).appendChild(dot);
         if (window.addEventListener) window.addEventListener("resize", placeDot);
       } catch (e) {}
