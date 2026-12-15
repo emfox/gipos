@@ -455,6 +455,9 @@ source_lock = "genshin-x11"        # 唯一允许写总线的 source；空字符
 | `gipos calibrate` | 交互式标定，产出 profile 与 `geo.json` | 0 / `E_PROFILE` / `E_CAPTURE` |
 | `gipos probe [--frames N]` | 抓 N 帧并打印诊断摘要（capture.md §8 的格式） | 0 / `E_CAPTURE` / `E_MAP` |
 | `gipos status` | 打印生效配置、profile、geo、采集与定位健康 | 0 |
+| `gipos quickstart [kymap\|mihoyo\|cli]` | 一键：profile 检查（缺失则 calibrate）→ 守护进程（总线）→ 消费者（默认 kymap）；`--stop`/`--status`/`--port`/`--serve-port`/`--no-calibrate`。根目录 `quickstart.py` 等价入口（自动用 `var/config.toml`） | 0 / `E_PROFILE` / `E_CAPTURE` |
+| `gipos serve [--port N]` | 起本地静态页托管 `adapters/kongying-web`（本地验证用，默认 8766） | 0 |
+| `gipos cli [--url URL] [--interval S] [--once]` | 终端（CLI）显示适配器，轮询总线 | 0 |
 
 全局参数：`--config PATH`、`--profile ID`、`--log-level`、`--json`（机器可读输出）。
 

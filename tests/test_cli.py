@@ -248,3 +248,40 @@ if __name__ == "__main__":
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class QuickstartCliTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = Path(self.tmp.name)
+        self.old_cwd = os.getcwd()
+        os.chdir(self.root)
+
+    def tearDown(self):
+        os.chdir(self.old_cwd)
+        self.tmp.cleanup()
+
+    def test_default_consumer_is_kymap(self):
+        from gipos.cli import build_parser
+
+        args = build_parser().parse_args(["quickstart"])
+        self.assertEqual(args.command, "quickstart")
+        self.assertEqual(args.consumer, "kymap")
+        self.assertEqual(args.serve_port, 8766)
+        self.assertFalse(args.stop)
+        self.assertFalse(args.no_calibrate)
+
+    def test_consumer_choices_and_port(self):
+        from gipos.cli import build_parser
+
+        for consumer in ("kymap", "mihoyo", "cli"):
+            args = build_parser().parse_args(
+                ["--config", str(self.root / "none.toml"), "quickstart", consumer, "--port", "9999"]
+            )
+            self.assertEqual(args.consumer, consumer)
+            self.assertEqual(args.port, 9999)
+
+    def test_stop_without_state_is_noop(self):
+        with redirect_stdout(io.StringIO()):
+            rc = main(["quickstart", "--stop"])
+        self.assertEqual(rc, 0)

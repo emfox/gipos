@@ -52,42 +52,30 @@
 
 ## 快速开始
 
+游戏在跑、小地图锁定 = **固定方向**，然后：
+
 ```bash
-# 依赖：Python ≥ 3.13、numpy、Pillow；OpenCV 可选（加速 NCC）；不需要 root
-python3 -m pip install -e .            # 或直接 PYTHONPATH=src
-
-# 1) 标定（游戏窗口在跑时；先把 设置→其他→小地图锁定 设为「固定方向」）
-PYTHONPATH=src python3 -m gipos calibrate --rotation fixed
-
-# 2) 诊断：抓 10 帧，看耗时/尺寸/方差；--locate 看定位结果
-PYTHONPATH=src python3 -m gipos probe --frames 10
-PYTHONPATH=src python3 -m gipos probe --locate
-
-# 3) 起守护进程（总线 127.0.0.1:8765）
-PYTHONPATH=src python3 -m gipos --config var/config.toml run --source genshin-x11 --bind 127.0.0.1:8765
-#    无网/CI：追加 --tile-pack var/tiles-ref/<epoch>
-
-# 4) 另一个终端：CLI 适配器 / 状态
-PYTHONPATH=src python3 -m gipos cli --url http://127.0.0.1:8765
-PYTHONPATH=src python3 -m gipos status
-
-# 5) 网页适配器：本地先验证，再装到浏览器
-PYTHONPATH=src python3 -m gipos serve              # http://127.0.0.1:8766/testpage.html
-#    真站点：Tampermonkey 新建脚本
-#      · 贴 adapters/kongying-web/gipos.user.js → v3.yuanshen.site
-#      · 贴 adapters/mihoyo-map/gipos.user.js  → 米哈游官方互动地图
+python3 quickstart.py            # 默认 kymap：空荧 v3 网页地图（http://127.0.0.1:8766/testpage.html）
+python3 quickstart.py mihoyo     # 米哈游官方互动地图
+python3 quickstart.py cli        # 终端适配器
+python3 quickstart.py --stop     # 停止（--status 看状态；等价于 python3 -m gipos quickstart ...）
 ```
+
+脚本一条链做完：没有 profile 就先 `calibrate` → 起守护进程（总线 127.0.0.1:8765）→ 拉起消费者；
+`kymap` 会多起本地测试页（8766），并打印两个站点的 Tampermonkey 脚本安装提示。
+其他参数：`--port N`、`--serve-port N`、`--config PATH`、`--no-calibrate`（`python3 quickstart.py --help`）。
+消费者只差一个位置参数：`kymap`（默认）/ `mihoyo` / `cli`。
 
 没有游戏也能跑的部分（回归、CI）：
 
 ```bash
 make test        # 217 个 Python 用例（3 skip）；X11 用例自动起 Xvfb
-make test-js     # 34 个 node 用例（kongying-web + mihoyo-map：数学 + 浏览器路径）
+make test-js     # 34 个 node 用例（kongying-web + mihoyo-map）
 make lint
 ```
 
 `fixtures/` 里有裁剪过的站点配置与回放样例；`dir` 采集 + `manual`/`replay` 源可在无游戏、无网络下走通
-「采集 → 总线 → 适配器」全链路。
+「采集 → 总线 → 适配器」全链路。手动命令（`calibrate` / `probe` / `serve` / `status` / `cli`）见 `gipos --help`。
 
 ## 已知限制
 

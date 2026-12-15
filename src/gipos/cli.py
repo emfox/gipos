@@ -67,6 +67,16 @@ def build_parser() -> argparse.ArgumentParser:
     cli.add_argument("--interval", type=float, default=0.5)
     cli.add_argument("--once", action="store_true")
 
+
+    qs = sub.add_parser("quickstart", help="one-shot: profile check -> daemon -> consumer (kymap default)")
+    qs.add_argument("consumer", nargs="?", default="kymap", choices=("kymap", "mihoyo", "cli"))
+    qs.add_argument("--port", type=int, default=None, help="bus port (default: from config bind)")
+    qs.add_argument("--serve-port", type=int, default=8766, help="local static page port (kymap)")
+    qs.add_argument("--config", default=argparse.SUPPRESS, help="config.toml path")
+    qs.add_argument("--no-calibrate", action="store_true", help="skip the profile/calibrate check")
+    qs.add_argument("--stop", action="store_true", help="stop the daemon/static page started by quickstart")
+    qs.add_argument("--status", action="store_true", help="show daemon health/position and pids")
+
     return parser
 
 
@@ -173,6 +183,11 @@ def _dispatch(args: argparse.Namespace, cfg: Config, log: EventLog) -> int:
 
     if args.command == "serve":
         return _serve(args)
+
+    if args.command == "quickstart":
+        from .diag.quickstart import run_quickstart
+
+        return run_quickstart(cfg, args)
 
     if args.command == "cli":
         url = args.url or f"http://{cfg.http.bind}"
