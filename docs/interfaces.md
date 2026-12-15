@@ -464,7 +464,7 @@ source_lock = "genshin-x11"        # 唯一允许写总线的 source；空字符
 - profile 选择：`profile.active = auto` 时按 `applies_to` 匹配当前窗口，**恰好一个**匹配才采用；
   多个匹配取最具体（`client_size` 相同者优先，其次 `ui_scale`），零匹配则报 `E_PROFILE` 并列出候选
 - 任何命令都不要求 root；`run` 在前台跑，`Ctrl-C` 走优雅关闭（2 s 内退出）
-- 没有 `selftest` 子命令：端到端自检就是 `pytest -m e2e`（testing.md §4.1），避免两套实现
+- 没有 `selftest` 子命令：端到端自检就是 `make test`（unittest；testing.md §4.1），避免两套实现
 
 
 ## 8. 错误码与日志事件

@@ -366,7 +366,7 @@ mask_adaptive        = false
 | FR-23 | `webapp-mini.json`/真实 `webapp.json` 全量解析 | `tiles` + `plugins` 全部条目入库，`enabled` 由瓦片探测决定 |
 | 抖动 | 静止 10 min | 相邻发布位移 p95 ≤ 2 m、max ≤ 10 m；发布次数 ≤ 600 |
 | 性能 | 500 帧跟踪态回放 | p95 ≤ 120 ms；重定位帧 ≤ 400 ms |
-| FR-11 | `pytest -m e2e`（E2E-1..4，见 testing.md §4.1） | 全绿 |
+| FR-11 | `make test`（unittest，含 E2E-1..4，见 testing.md §4.1） | 全绿 |
 
 ## 13. 冷启动流程：按图层配置的步骤模块
 

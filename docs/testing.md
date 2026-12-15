@@ -195,9 +195,9 @@ make lint                                 # compileall 语法检查
 
 实测门相关：
 
-- 门未关闭时，依赖该门数值的用例标 `@pytest.mark.gate("G1")` + `xfail(strict=False)`，
-  CI 报告单独列一节「未关闭门的用例」，**不得**改阈值让它变绿
-- 门关闭后（gates.md 记录 + 规范回填）同一批用例自动转 `xpass`，此时应去掉 `xfail` 标记
+- 门未关闭时，依赖该门数值的用例用 `unittest.skipIf(not GATE_CLOSED["G1"], ...)` 显式跳过
+  （或 `expectedFailure`），CI 报告单列「未关闭门的用例」，**不得**改阈值让它变绿
+- 门关闭后（gates.md 记录 + 规范回填）同一批用例自动转通过，此时应去掉 skip 标记
 
 合并门槛：
 
