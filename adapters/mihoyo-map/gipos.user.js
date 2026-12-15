@@ -29,11 +29,12 @@
     useStream: true,
     staleAgeS: 5,
     // 官方地图标定（米/单位）：lat=(y0-y)/mPerUnit, lng=(x-x0)/mPerUnit
-    // 由蒙德城 + 璃月港两点最小二乘（2026-12-15；手拖取点，残差 ~20–50 单位）
+    // 尺度由官方 P0 瓦片与我们参考画布做尺度搜索得 mPerUnit=1.0（峰值 0.789）；
+    // x0/y0 由三个手动锚点（蒙德城 + 璃月港两次）取平均（锚点本身误差 ~±50 单位）
     calibration: {
       // bbox 取自 regions.json（frame 米）；x0/y0 由蒙德城标定点求得
       teyvat: {
-        mapId: 2, x0: 1229.48, y0: 2907.75, mPerUnit: 1.0242,
+        mapId: 2, x0: 1178.92, y0: 2898.44, mPerUnit: 1.0,
         minX: -2672.0752, maxX: 20072.0178, minY: -14719.6295, maxY: 5219.0841,
       },
     },

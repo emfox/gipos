@@ -4,7 +4,7 @@ const test = require("node:test");
 const assert = require("node:assert");
 const m = require("./gipos.user.js");
 
-const CAL = { mapId: 2, x0: 1229.48, y0: 2907.75, mPerUnit: 1.0242 };
+const CAL = { mapId: 2, x0: 1178.92, y0: 2898.44, mPerUnit: 1.0 };
 
 test("frame → center → frame 往返", () => {
   for (const [x, y] of [[1263, 2896], [0, 0], [12345.5, -678.9]]) {
@@ -15,19 +15,21 @@ test("frame → center → frame 往返", () => {
   }
 });
 
-test("标定点：蒙德城 (1263,2896) 与 璃月港 (139,-44) 的最小二乘拟合", () => {
+test("尺度 1.0：蒙德城/璃月港两点换算在锚点误差内", () => {
   const a = m.frameToCenter(1263, 2896, CAL);
-  const b = m.frameToCenter(139, -44, CAL);
-  // 与手拖取点的残差：lat ~20 单位、lng ~50 单位以内
-  assert.ok(Math.abs(a.lat - 31.50) < 25, `A lat ${a.lat}`);
-  assert.ok(Math.abs(a.lng - 80.26) < 55, `A lng ${a.lng}`);
-  assert.ok(Math.abs(b.lat - 2862.00) < 25, `B lat ${b.lat}`);
-  assert.ok(Math.abs(b.lng + 1112.26) < 55, `B lng ${b.lng}`);
+  const b = m.frameToCenter(-110.09, -10.48, CAL);
+  // 与手拖取点的残差：锚点误差 ~±50 米
+  assert.ok(Math.abs(a.lat - 31.50) < 60, `A lat ${a.lat}`);
+  assert.ok(Math.abs(a.lng - 80.26) < 60, `A lng ${a.lng}`);
+  assert.ok(Math.abs(b.lat - 2894.4) < 60, `B lat ${b.lat}`);
+  assert.ok(Math.abs(b.lng + 1287.1) < 60, `B lng ${b.lng}`);
 });
 
-test("第三参考点：风起地方向 (1632,2634) 落在东/南方向", () => {
-  const c = m.frameToCenter(1632, 2634, CAL);
-  assert.ok(c.lng > 300 && c.lat > 200, `lng ${c.lng} lat ${c.lat}`);
+test("比例尺为 1 米/单位：相邻 100 米差 100 单位", () => {
+  const a = m.frameToCenter(0, 0, CAL);
+  const b = m.frameToCenter(100, 100, CAL);
+  assert.ok(Math.abs((b.lng - a.lng) - 100) < 1e-6, `dLng ${b.lng - a.lng}`);
+  assert.ok(Math.abs((a.lat - b.lat) - 100) < 1e-6, `dLat ${a.lat - b.lat}`);
 });
 
 test("mPerUnit 非法时拒绝", () => {
