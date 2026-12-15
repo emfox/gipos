@@ -260,6 +260,7 @@ class LocateCfg:
     jump_confirm_frames: int = 2
     jump_confidence_min: float = 0.75
     region_candidates_max: int = 4
+    other_regions_budget_s: float = 25.0   # 冷启动失败后试其它图层（分层/地下…）的时间预算
     region_switch_frames: int = 2
     region_strong_margin: float = 0.10
     region_weak_margin: float = 0.10
@@ -399,6 +400,7 @@ _SCHEMA: dict[str, dict[str, _Spec]] = {
         "jump_confirm_frames": _Spec(2, _int(1, 20)),
         "jump_confidence_min": _Spec(0.75, _float(0.0, 1.0)),
         "region_candidates_max": _Spec(4, _int(1, 16)),
+        "other_regions_budget_s": _Spec(25.0, _float(0.0, 600.0)),
         "region_switch_frames": _Spec(2, _int(1, 20)),
         "region_strong_margin": _Spec(0.10, _float(0.0, 1.0)),
         "region_weak_margin": _Spec(0.10, _float(0.0, 1.0)),

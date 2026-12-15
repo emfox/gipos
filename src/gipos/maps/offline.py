@@ -28,6 +28,7 @@ class OfflineTileProvider(TileProvider):
         *,
         epoch: str = "offline",
         log=None,
+        max_memory_tiles: int = 2048,
     ) -> None:
         root_path = Path(root)
         if not root_path.is_dir():
@@ -42,6 +43,7 @@ class OfflineTileProvider(TileProvider):
             workers=1,
             cache_readonly=True,
             log=log,
+            max_memory_tiles=max_memory_tiles,
         )
         # TileProvider 会把 epoch 拼在 cache_dir 后面；离线包不需要这一层
         self.cache_dir = root_path

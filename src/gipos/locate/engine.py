@@ -342,9 +342,8 @@ class Locator:
         # 冷启动且本图层不像：换其它候选图层再试一次（地下/渊下宫/活动图）
         cold_min = getattr(self.cfg, "cold_confidence_min", 0.80)
         weak = result.confidence < cold_min or result.reason in ("ambiguous", "low_conf", "no_match")
-        budget = float(getattr(self.cfg, "relocate_budget_s", 10.0))
-        elapsed = time.perf_counter() - t_start
-        if cold and weak and elapsed < budget:
+        # 冷启动失败就尝试其它图层；_try_other_region 内部自带时间预算（不必被预算卡掉）
+        if cold and weak:
             alt = self._try_other_region(gray, timings, t_start, spans)
             if alt is not None:
                 self._relocate_backoff = 1.0
@@ -380,39 +379,47 @@ class Locator:
             return (2, rid)
 
         ordered = sorted(self.regions.items(), key=_order)
+        t_other = time.perf_counter()
+        other_budget = float(getattr(self.cfg, "other_regions_budget_s", 25.0))
         for rid, region in ordered:
             if rid == current.id or not region.enabled or tried >= limit - 1:
                 continue
+            if time.perf_counter() - t_other > other_budget:
+                break          # 试其它图层自身的预算（不影响主图层）
             tried += 1
             if getattr(self.cfg, "cold_start", "sweep") == "tiles":
                 # 用离线参考探测该图层（不建 z_sweep 画布：那要 50–80 秒）
                 saved_region = self.region
                 self.region = region
-                got_span = float((getattr(region, "cold", None) or {}).get("span", 120.0))
+                cold_cfg = getattr(region, "cold", None) or {}
+                thresh = float(cold_cfg.get("conf_min")
+                               or (getattr(self.cfg, "cold_confidence_min", 0.60) if region.id == "teyvat"
+                                   else getattr(self.cfg, "cold_confidence_min", 0.70)))
+                got_span = float(cold_cfg.get("span", 120.0))
                 try:
-                    cold_cfg = getattr(region, "cold", None) or {}
                     if "tiled_gray" in (cold_cfg.get("steps") or []) or region.id == "teyvat":
-                        # 主图层 / 分层地图（chunk 烘焙成瓦片）：逐 span 候选跑分块搜索，取最高
+                        # 主图层 / 分层地图（chunk 烘焙成瓦片）：逐 span 候选跑分块搜索；
+                        # 一旦达到阈值就早停（合并分层图层 bbox 很大，每个 span 都要扫很多窗口）
                         got = None
                         for sp in (region.span_candidates or [120.0]):
                             out = self._cold_tiles(gray, timings, float(sp))
                             if out is not None and (got is None or out[0] > got[0]):
                                 got = out
                                 got_span = float(sp)
+                            if got is not None and got[0] >= thresh:
+                                break
                     else:
                         got = self._cold_underground(gray, timings)
                 except Exception:
                     got = None
                 finally:
                     self.region = saved_region
-                cold_cfg = getattr(region, "cold", None) or {}
-                thresh = float(cold_cfg.get("conf_min")
-                               or (getattr(self.cfg, "cold_confidence_min", 0.60) if region.id == "teyvat"
-                                   else getattr(self.cfg, "cold_confidence_min", 0.70)))
                 if got is not None and got[0] >= thresh:
                     alt = LocateResult(got[1], got[2], region.id, got_span, got[0], 0.0, "hit", timings, {})
                     if best is None or alt.confidence > best.confidence:
                         best = alt
+                    if best.confidence >= 0.75:
+                        break          # 强命中，没必要再试其它图层
                 continue
             try:
                 self.prepare(rid)
@@ -537,13 +544,21 @@ class Locator:
         return [(float(v), float(fx), float(fy), name, v2)]
 
     def _step_tiled_gray(self, ctx):
-        """分块灰度搜索：对图层的每个 span 候选都跑一次（视野会随场景变化）。"""
+        """分块灰度搜索：按 span 候选依次跑，命中达标就早停（避免两个 span 各 10+ 秒）。"""
+        conf_min = float(self._cold_cfg().get("conf_min", 0.6))
+        spans = list(self.region.span_candidates or (120.0,))
+        # 上一帧用的 span（跟丢前的）优先——通常就是当前场景的档
+        last_span = getattr(self, "_last_span", None)
+        if last_span:
+            spans.sort(key=lambda s: 0 if abs(float(s) - float(last_span)) < 1e-6 else 1)
         cands = []
-        for span in (self.region.span_candidates or (120.0,)):
+        for span in spans:
             out = self._cold_tiles(ctx["gray"], {}, span=float(span))
             if out is None:
                 continue
             cands.append((float(out[0]), float(out[1]), float(out[2]), f"gated_{span:.0f}", 0.0))
+            if out[0] >= conf_min:
+                break          # 已经达标，不再试其它 span
         return cands
 
     def _cold_start(self, gray, timings):
