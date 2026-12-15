@@ -118,7 +118,7 @@
     var bus = (typeof window !== "undefined" && window.__GIPOS_BUS) || DEFAULTS.bus;
     var state = {
       connected: false, following: true, lastCenter: "", lastError: null,
-      geo: null, lastPushed: null, paused: false, lastPushAt: 0,
+      geo: null, lastPushed: null, paused: false, lastPushAt: 0, weak: false,
     };
     var panel = makePanel();
 
@@ -158,9 +158,11 @@
           if (parsed) state.lastCenter = queryValue(parsed, "center");
           state.lastPushAt = Date.now();
           if (state.lastPushed) pushCenter(state.lastPushed);
+          setArrowWeak(state.weak);
           placeDot();
           setPanel("恢复跟随…");
         } else {
+          setArrowWeak(true);      // 暂停时保留箭头并置灰蓝
           placeDot();
           setPanel("已暂停跟随");
         }
@@ -188,7 +190,12 @@
         var el = document.querySelector && document.querySelector(".leaflet-container");
         var r = el && el.getBoundingClientRect ? el.getBoundingClientRect() : null;
         if (!r || !(r.width > 0)) return;
-        dot.style.display = state.following && state.lastCenter ? "block" : "none";
+        // 箭头只在"地图中心 = 我们推的玩家位置"时显示：暂停（点按钮）时center没变 → 仍显示；
+        // 用户拖动地图后 center 变了 → 箭头不再代表玩家 → 隐藏
+        var parsed = parseHash(currentHash());
+        var cur = parsed ? queryValue(parsed, "center") : "";
+        var atPlayer = !!state.lastCenter && cur === state.lastCenter;
+        dot.style.display = atPlayer ? "block" : "none";
         dot.style.left = (r.left + r.width / 2) + "px";
         dot.style.top = (r.top + r.height / 2) + "px";
       } catch (e) { /* DOM 结构变了就静默 */ }
@@ -236,7 +243,11 @@
 
     function maybePauseOnUserMove() {
       // 用户拖动/缩放时，官方前端会自己把新 center 写进 URL；发现 center 不是我们写的 → 暂停跟随
-      if (!state.following || !state.lastCenter) return;
+      if (!state.lastCenter) return;
+      if (!state.following) {
+        placeDot();            // 已暂停时也按 center 是否仍等于玩家位置来显隐箭头
+        return;
+      }
       var parsed = parseHash(currentHash());
       if (!parsed) return;
       var cur = queryValue(parsed, "center");
@@ -269,6 +280,7 @@
       var weakConf = typeof p.confidence === "number" && p.confidence < DEFAULTS.minConfidence;
       if (stale || weakConf) {
         // 弱信号：保持上一位置，不移动地图；箭头置灰蓝（不消失）
+        state.weak = true;
         if (state.lastCenter) {
           setArrowWeak(true);
           ensureDot();
@@ -287,6 +299,7 @@
       }
       var c = frameToCenter(p.x, p.y, cal);
       pushCenter(c);
+      state.weak = false;
       setArrowWeak(false);
       if (typeof p.heading === "number" && isFinite(p.heading)) {
         var hd = ((Number(p.heading) % 360) + 360) % 360;

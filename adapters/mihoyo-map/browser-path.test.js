@@ -207,3 +207,38 @@ test("弱信号（stale/低置信度）：不移动地图，箭头置灰蓝且�
   assert.ok(dots()[0].innerHTML.indexOf("#7f95ab") >= 0, "低置信度箭头应置灰蓝（且不清除）");
   assert.match(panelText(), /置信度低/);
 });
+
+test("点暂停：箭头保留并置灰蓝；拖动地图后隐藏", async () => {
+  const intervals = [];
+  const location = {
+    href: "https://act.mihoyo.com/ys/app/interactive-map/index.html?lang=zh-cn#/map/2?shown_types=&center=0.00,0.00&zoom=1.00",
+    hash: "#/map/2?shown_types=&center=0.00,0.00&zoom=1.00",
+    replace(u) { this.href = String(u); const i = String(u).indexOf("#"); this.hash = i >= 0 ? String(u).slice(i) : ""; },
+  };
+  global.window = { document: null, addEventListener() {}, location };
+  const container = { getBoundingClientRect: () => ({ left: 0, top: 0, width: 400, height: 300 }) };
+  global.document = { readyState: "complete", documentElement: makeEl("html"), body: makeEl("body"),
+    createElement: makeEl, getElementById: () => makeEl("div"), addEventListener() {},
+    querySelector: (sel) => (sel === ".leaflet-container" ? container : null) };
+  global.window.document = global.document;
+  global.window.__GIPOS_BUS = "http://bus.test";
+  global.setInterval = (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; };
+  global.clearInterval = () => {};
+  global.fetch = () => Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(POSITION_OK) });
+  delete require.cache[require.resolve("./gipos.user.js")];
+  require("./gipos.user.js");
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+  const dot = global.document.body.children.find((c) => c.id === "gipos-dot");
+  assert.ok(dot, "应有箭头");
+  assert.strictEqual(dot.style.display, "block", "跟随中应显示");
+  const btn = global.document.body.children[0].children[2];
+  btn.onclick();                                   // 暂停
+  assert.strictEqual(dot.style.display, "block", "暂停时箭头应保留");
+  assert.ok(dot.innerHTML.indexOf("#7f95ab") >= 0, "暂停时箭头置灰蓝");
+  global.window.__gipos.lastPushAt = 0;
+  location.hash = "#/map/2?shown_types=&center=99.00,99.00&zoom=1.00";   // 模拟用户拖动
+  runIntervals(intervals, 250);
+  assert.strictEqual(dot.style.display, "none", "拖动后箭头应隐藏（中心不再代表玩家）");
+});

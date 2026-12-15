@@ -203,6 +203,18 @@ class Locator:
             if ui.shape == gray.shape:
                 mask = (ui.astype(np.uint8)) * 255
                 self._frame_mask = mask
+            # 小地图画面才有：ROI 圆心处的玩家青色箭头。
+            # 打开大地图/菜单/过场时圆心没有箭头 → 这一帧不是小地图，直接不算定位帧
+            # （否则大图画面会被当成地图内容误配到远处，消费端就会跳到地图外）
+            from ..profile.mask import arrow_mask
+
+            t_arrow = time.perf_counter()
+            has_arrow = bool(arrow_mask(np.asarray(rgb)).any())
+            timings["arrow_presence"] = (time.perf_counter() - t_arrow) * 1000
+            if not has_arrow:
+                self._on_hold()
+                return LocateResult(None, None, self.region.id, None, 0.0, 0.0, "no_minimap",
+                                    timings, {"arrow": 0})
         if gray.shape != mask.shape:
             raise MapError(f"frame {gray.shape} != mask {mask.shape}")
 

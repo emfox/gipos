@@ -302,3 +302,18 @@ class TemplateTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class NoMinimapGateTest(unittest.TestCase):
+    """打开大地图/菜单时 ROI 圆心没有玩家箭头 → 不算小地图帧，不能拿大图去配图。"""
+
+    def test_big_map_frame_returns_no_minimap(self):
+        region = make_region()
+        provider = ProceduralTileProvider({"test": region})
+        cfg = LocateCfg(span_table_m=[360.0], rotation_check="assume_fixed", use_ui_mask=True)
+        loc = Locator(region, provider, make_profile(), cfg)
+        img = np.full((218, 218, 3), 120, np.uint8)
+        img[40:180, 40:180] = (200, 180, 90)          # 有纹理但不是青色箭头
+        r = loc.locate(img)
+        self.assertEqual(r.reason, "no_minimap")
+        self.assertIsNone(r.x)
