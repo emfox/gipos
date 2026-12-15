@@ -359,6 +359,22 @@
       pollTimer = setInterval(pollOnce, DEFAULTS.pollMs);
     }
 
+    // 官方地图拖动/缩放后会把新 center/zoom 写进 URL（history.replaceState / 路由）：
+    // 包一层让它变更时立刻重算箭头位置（不必等 250 ms 轮询）
+    try {
+      if (window.history && window.history.replaceState) {
+        var _rs = window.history.replaceState;
+        window.history.replaceState = function () {
+          var r = _rs.apply(window.history, arguments);
+          try { placeDot(); } catch (e) {}
+          return r;
+        };
+      }
+      if (window.addEventListener) {
+        window.addEventListener("hashchange", function () { try { placeDot(); } catch (e) {} });
+      }
+    } catch (e) { /* 环境不支持就算了 */ }
+
     setInterval(maybePauseOnUserMove, 250);
     connect();
     window.__gipos = state;
