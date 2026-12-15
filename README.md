@@ -19,82 +19,90 @@
 1. **端口与适配器**：位置源、底图、采集、发布、显示五者互相只认接口，不认实现。
 2. **坐标中立**：总线上只有带 `frame` + `region` 标识的平面坐标；换算成 Leaflet latlng、屏幕像素、UE 世界坐标都由适配器自己做。
 3. **一切可回放**：每个端口都有回放/假实现，不启动游戏也能开发与回归。
-4. **配置与代码分离**：ROI、掩膜、缩放档、门限、region 表都在配置与标定文件里，游戏改版时只改数据。
+4. **配置与代码分离**：ROI、掩膜、缩放档、门限、region 表、span 参数都在配置与标定文件里，游戏改版时只改数据。
 5. **不碰游戏**：只截屏，不注入、不读内存、不 hook 渲染管线、不发键鼠事件。
 6. **宁可不更新，也不跳变**：置信度不足就保持上次值并标 `stale`，导航类工具最忌抖动。
 
-## 状态
+## 状态（2026-12-15）
 
 | 阶段 | 内容 | 状态 |
 |---|---|---|
-| Spec | 需求、架构、接口契约、坐标、算法、采集、测试、实测门 | **v0.5 草案，待评审** |
-| M0 | 总线 + `kongying-web` 适配器 | 总线已实现；`kongying-web` userscript + 本地测试页已写（真站点注入待你验） |
-| M1 | 采集 + ROI 标定 + `dir` 回放 | **进行中**：`x11`/`dir`/`synthetic` 采集、profile、标定、`probe`/`status` 已可用 |
-| M2 | 定位（瓦片 NCC）+ 区域处理 | **进行中**：瓦片端口、两级 FFT-NCC、`locate`、`genshin-x11` 源、`probe --locate` 已可跑；多层判别与真机验收待做 |
-| M3 | 总线与适配器通用化、长跑 | 未开始 |
+| Spec | 需求、架构、接口契约、坐标、算法、采集、测试、实测门 | v0.5 草案，已按真机实测回填（含 §17 bbox 修正、§18 分层地图） |
+| M0 | 总线 + 网页地图适配器 | ✅ `kongying-web`（空荧 v3）、`mihoyo-map`（米哈游官方互动地图）两个 userscript 均已真站点回环；`cli` 适配器 |
+| M1 | 采集 + ROI 标定 + `dir` 回放 | ✅ `x11`/`dir`/`synthetic` 采集、profile、`calibrate`/`probe`/`status` |
+| M2 | 定位（瓦片 NCC）+ 区域处理 | ✅ 冷启动分块搜索 + 跟踪/漂移/换层 + 多图层（11 个 region + `layered_all`）+ span 双档（城内 120 m / 野外 360 m）+ 小地图箭头朝向 `heading` |
+| M3 | 总线与适配器通用化、长跑 | 进行中：`/position` `/geo` `/regions` `/health` `/stream`(SSE) 已就绪 |
 | M4 | 可用性收尾（悬浮层、自动 ROI、打包） | 未规划 |
 
-规范里凡是未用真实数据确认的假设，都登记在 [open-questions.md](docs/open-questions.md)，
-并在 [gates.md](docs/gates.md) 里挂一个实测门：**实现期现场判定、判完回填规范**，不阻塞开工。
+## 能力
 
-## 快速开始（M1 现状）
+- **采集**：X11（XGetImage）、目录回放（dir/replay）、synthetic。
+- **定位**：ROI 掩膜（UI 图标库 + 指南针）→ 粗层画布/精层窗口两级 NCC；冷启动用离线参考包做分块灰度搜索
+  （陆地掩膜过滤 + 窗口网格 + span 候选 + top-k 验证 + 精确认）；跟踪态局部精搜、漂移校验、跟丢转重定位；
+  小地图视野随场景变化会自动切 span；发布 `Position.extra.heading`（箭头朝向，0=北、顺时针）；无小地图（大地图）时不发。
+- **图层**：`regions.json` 由空荧真实站点生成（`teyvat` + 地下/独立图 10 个子图层）；
+  `layered_all` 为空荧「分层地图」overlay chunk（室内/地下/矿井），由 `bench/build_layered.py` 烘焙。
+  当前图层由定位自动判断并切换。
+- **发布**：本地 HTTP 总线 `127.0.0.1:8765`：`/position`、`/geo`、`/regions`、`/health`、`/stream`(SSE)。
+- **适配器**：`adapters/kongying-web/gipos.user.js`（v3.yuanshen.site）、`adapters/mihoyo-map/gipos.user.js`
+  （米哈游官方互动地图）。箭头随 `heading` 旋转；stale / 低置信度变灰且不移动地图；拖动地图时按地图坐标定位箭头。
+- **诊断与工具**：`diag`（calibrate/probe/status，`probe --locate` 看单帧耗时与结果）；
+  `bench/build_layered.py`（分层 chunk → 参考瓦片）、`bench/span_probe.py`（实测某地区 span）、
+  `bench/prefetch_ref.py`（下载离线参考包）、`bench/ref_manifest.py`、`bench/walk_record.py` 等。
+
+## 快速开始
 
 ```bash
-# 依赖：Python ≥ 3.13 + numpy；不需要 root
+# 依赖：Python ≥ 3.13、numpy、Pillow；OpenCV 可选（加速 NCC）；不需要 root
 python3 -m pip install -e .            # 或直接 PYTHONPATH=src
 
 # 1) 标定（游戏窗口在跑时；先把 设置→其他→小地图锁定 设为「固定方向」）
 PYTHONPATH=src python3 -m gipos calibrate --rotation fixed
 
-# 2) 诊断：抓 10 帧，看耗时/尺寸/方差
+# 2) 诊断：抓 10 帧，看耗时/尺寸/方差；--locate 看定位结果
 PYTHONPATH=src python3 -m gipos probe --frames 10
+PYTHONPATH=src python3 -m gipos probe --locate
 
-# 3) 起总线 + 手动源（定位未接入前的联调路径）
-PYTHONPATH=src python3 -m gipos run --source manual
+# 3) 起守护进程（总线 127.0.0.1:8765）
+PYTHONPATH=src python3 -m gipos --config var/config.toml run --source genshin-x11 --bind 127.0.0.1:8765
+#    无网/CI：追加 --tile-pack var/tiles-ref/<epoch>
 
-# 4) 另一个终端：CLI 适配器
+# 4) 另一个终端：CLI 适配器 / 状态
 PYTHONPATH=src python3 -m gipos cli --url http://127.0.0.1:8765
-
-# 5) 只有一份离线瓦片包时（无网/CI）
-PYTHONPATH=src python3 -m gipos run --source genshin-x11 --tile-pack var/tiles/<epoch>
-
-# 6) 网页地图适配器（本地先验证，再装到浏览器）
-make serve        # http://127.0.0.1:8766/testpage.html
-# 真站点：Tampermonkey 新建脚本，粘 adapters/kongying-web/gipos.user.js，打开 v3.yuanshen.site
-
-# 5) 状态
 PYTHONPATH=src python3 -m gipos status
+
+# 5) 网页适配器：本地先验证，再装到浏览器
+PYTHONPATH=src python3 -m gipos serve              # http://127.0.0.1:8766/testpage.html
+#    真站点：Tampermonkey 新建脚本
+#      · 贴 adapters/kongying-web/gipos.user.js → v3.yuanshen.site
+#      · 贴 adapters/mihoyo-map/gipos.user.js  → 米哈游官方互动地图
 ```
 
 没有游戏也能跑的部分（回归、CI）：
 
 ```bash
-make test        # 107 个用例；X11 用例自动起 Xvfb
+make test        # 217 个 Python 用例（3 skip）；X11 用例自动起 Xvfb
+make test-js     # 34 个 node 用例（kongying-web + mihoyo-map：数学 + 浏览器路径）
+make lint
 ```
 
 `fixtures/` 里有裁剪过的站点配置与回放样例；`dir` 采集 + `manual`/`replay` 源可在无游戏、无网络下走通
 「采集 → 总线 → 适配器」全链路。
 
-## 已知限制（M1）
+## 已知限制
 
-- `x11` 采集用 `XGetImage`；XShm 优化与无合成器场景留到 M2（见 `docs/capture.md` §4.1）
-- 定位算法未接入：`--source genshin-x11` 会明确报错；`/stream` 返回 501
-- `calibrate` 目前只做几何自检（ROI/掩膜/非纯色）；方向检测与锚点残差落 M2（gate G2/G1）
-- 只支持 `genshin-map` 一个 frame；region 表由真实站点生成（11 个图层）
-- 离线底图包已实现（`--tile-pack DIR`，布局同缓存目录），但没有打包/校验工具
-- `/stream`（SSE）已实现：`retry: 3000`、总线级 `id`、15 s 心跳；慢客户端丢旧事件不阻塞发布
-- 瓦片缓存治理已做：上限 + 按 mtime 淘汰（`map.cache_evicted`）、只读模式、坏缓存重下
-- 定位已接入：`run --source genshin-x11` 会先拼 z=−5 粗层画布（约 195 块瓦片，其中约 1/4 有内容），
-  再按需取精层窗口；`probe --locate` 可看每帧 conf/耗时
-- 真实瓦片验证（`GIPOS_NETWORK=1`）：3 个采样点 → 1 命中（误差 1.1 m）、2 判 ambiguous、**0 次错位**
-- 站点空白区是「平滑渐变占位图」，靠梯度门（`tex_min_grad`）拦；重复纹理靠「多候选验证 + 同分拒答」拦
-- 跟踪态已接：有历史位置时只跑精层（实测 66 ms），每 2 s 单档漂移校验，跟丢 3 帧转重定位
-- 多层判别已接：同位置比对各图层贴图（实测同层 0.99 / 异层 −0.12）；冷启动、弱跳变、跟丢三条路径都会尝试换层；
-  **真机切层验收仍待做**
-- 方向锁定检测已实现但**还没在真机上验证过**（需要游戏窗口）
-- `kongying-web` 适配器的纯数学与"浏览器路径"（最小 DOM + 假 fetch）有 node 测试；
-  真实 Tampermonkey 注入与站点 Leaflet 实例抓取需要你在浏览器里点一次
-- 性能基线：采集 18 ms（真实窗口）、粗搜两级 26 ms、精搜带掩膜 36 ms、峰值 RSS ≤ 161 MB（`make bench`）
+- **span 逐地区实测**：小地图视野随场景档位变化（提瓦特城内 120 m / 野外 360 m；地下分区各异）。
+  已记录（`var/geo/span_params.json`）：克什尼克矿区 180、新基捷城 120、古鳞者空窟 180；其余待补。
+- **“天空/浮岛”分层图未匹配**：小地图里浮岛半透明叠在天空上（颜色/风格随地图与时间变化），
+  与站点实色 chunk 对不上；纯灰度 NCC 与带 alpha 掩膜的 masked NCC 都还没有稳定单峰（见 docs/localization.md §18）。
+- **冷启动偏慢**：teyvat 冷启动 ~24 s（两个 span 各 ~12 s）+ 分层兜底 ~13 s，超过 10 s 目标。
+- 分层 chunk 436 个里成功下载 402（缺的以枫丹占位项为主）。
+- `x11` 采集用 `XGetImage`；Wayland/无合成器场景未验证（见 `docs/capture.md` §4.1）。
+- 只支持 `genshin-map` 一个 frame。
+- `calibrate` 做几何自检 + 方向锁定（`--rotation fixed`）；“未锁定停发”的真机场景验证待做。
+- 真实瓦片验证（`GIPOS_NETWORK=1`）：3 个采样点 → 1 命中（误差 1.1 m）、2 判 ambiguous、**0 次错位**；
+  站点空白区靠梯度门拦，重复纹理靠多候选验证 + 同分拒答拦。
+- 性能基线：采集 18 ms、粗搜两级 26 ms、精搜带掩膜 36 ms、峰值 RSS ≤ 161 MB（`make bench`）。
 
 ## 文档
 
@@ -103,14 +111,14 @@ make test        # 107 个用例；X11 用例自动起 Xvfb
 | 文件 | 内容 |
 |---|---|
 | [docs/requirements.md](docs/requirements.md) | 目标、非目标、场景、环境矩阵、功能/非功能需求、里程碑、风险、待验证假设 |
-| [docs/architecture.md](docs/architecture.md) | 分层、进程与线程模型、解耦规则（R1–R8）、状态机、关闭序列、时间语义、决策（D1–D17）、失败模式 |
-| [docs/interfaces.md](docs/interfaces.md) | Position 线上格式、Bus/HTTP 契约、五个端口契约、配置参考、日志事件、版本策略 |
+| [docs/architecture.md](docs/architecture.md) | 分层、进程与线程模型、解耦规则（R1–R10）、状态机、关闭序列、时间语义、决策（D1–D17）、失败模式 |
+| [docs/interfaces.md](docs/interfaces.md) | Position 线上格式（含 `heading`）、Bus/HTTP 契约、端口契约、配置参考、日志事件、版本策略 |
 | [docs/geo.md](docs/geo.md) | `genshin-map` 坐标系定义、像素↔米换算、region 全量模型与瓦片探测、锚点校验、误差预算、Leaflet 桥接 |
-| [docs/localization.md](docs/localization.md) | 方向锁定检测、双尺度档、三级 FFT-NCC 搜索、置信度与接受规则、region 双判据判别、节流、性能预算、参数表 |
+| [docs/localization.md](docs/localization.md) | 方向锁定检测、双尺度档、三级 FFT-NCC 搜索、置信度与接受规则、region 双判据判别、节流、性能预算、参数表、§16 视野缩放、§17 bbox 修正、§18 分层地图 |
 | [docs/capture.md](docs/capture.md) | 窗口发现、x11/wayland/dir/synthetic 采集、标定流程、profile 格式、掩膜规范 |
 | [docs/testing.md](docs/testing.md) | 测试分层、夹具（synthetic/replay/瓦片快照）、验收矩阵、指标定义、CI 门禁、手工清单 |
-| [docs/open-questions.md](docs/open-questions.md) | 15 个未决问题：默认假设、为什么重要、怎么验证、影响哪些文档 |
-| [docs/gates.md](docs/gates.md) | 13 个实测门：判定点、判据、判错时的运行期退化、需回填的章节；运行时自检清单 |
+| [docs/open-questions.md](docs/open-questions.md) | 未决问题：默认假设、为什么重要、怎么验证、影响哪些文档 |
+| [docs/gates.md](docs/gates.md) | 实测门：判定点、判据、判错时的运行期退化、需回填的章节；运行时自检清单 |
 
 ## 关键契约（TL;DR）
 
@@ -119,30 +127,33 @@ make test        # 107 个用例；X11 用例自动起 Xvfb
 ```json
 {"schema":"gipos/position/1","frame":"genshin-map","region":"teyvat",
  "x":-1234.5,"y":678.0,"confidence":0.86,"ts":1794320971.5,
- "stale":false,"source":"genshin-x11","origin":"7f3c1a9e","seq":42}
+ "stale":false,"source":"genshin-x11","origin":"7f3c1a9e","seq":42,"heading":335.8}
 ```
 
-`/position` 返回最新值，含 `age`；`/geo` 给出该 region 的坐标参照（`k₀`、`center`、bbox、zoom 计划、epoch）；
-`/health` 给状态与底图就绪情况。
+`/position` 返回最新值，含 `age`；`/geo` 给出该 region 的坐标参照（`k₀`、`center`、bbox、zoom 计划、span_candidates、epoch）；
+`/regions` 列出全部图层；`/health` 给状态与底图就绪情况。
 
 一个够用的适配器只需：每 500 ms `GET /position`，用 `/geo` 的 `k₀` 把 `(x,y)` 换成自己的坐标并居中，
 `stale=true` 时不居中。其余（SSE、CORS、批量）都是可选优化。
 
-## 规划中的目录
+## 目录
 
 ```
-docs/            规范（当前只有这些）
+docs/            规范
 src/gipos/
   core/          Position 事件、frame/region 注册、配置、错误码、日志
-  capture/       x11 / wayland-portal / dir(回放) / synthetic
+  capture/       x11 / dir(回放) / synthetic
   sources/       genshin-x11 / manual / replay
-  maps/          yuanshen-tiles / offline-pack
-  adapters/      kongying-web（userscript + 测试页）/ cli（overlay 见 M4）
-  bus/           inproc / http
-  profile/       标定产物读写与适用性校验
+  locate/        engine.py（状态机/跟踪/精搜）+ cold.py（冷启动分块搜索）
+  maps/          tiles / offline / canvas / geo / regions / match / imageops
+  bus/           inproc / http（GET /position /geo /regions /health /stream）
+  profile/       标定产物读写、掩膜、适用性校验
+  adapters/      cli（Python）
   diag/          calibrate / probe / status
-tests/           回放驱动的回归
-fixtures/        synthetic 用例、replay 目录、瓦片快照
+adapters/         kongying-web（空荧）/ mihoyo-map（米哈游）userscript + 测试页 + node 测试
+bench/            参考包/分层构建、span 实测、NCC 基准、取证脚本
+tests/            回放驱动的回归
+fixtures/         synthetic 用例、replay 目录、瓦片快照
 ```
 
 ## 真机卡顿排查（游戏与桌面抢 CPU）
@@ -183,8 +194,9 @@ gipos 自己跑真机时用 `nice -n 15 taskset -c 6-7`，避免变成干扰源�
 
 | 版本 | 变更 |
 |---|---|
+| v0.9（2026-12-15） | 真机回环（空荧 v3 / 米哈游官方互动地图两个适配器）、`heading` 箭头朝向、UI 掩膜与图标库、小地图视野双档（120/360）与每地区 span 参数（`bench/span_probe.py`）、空荧分层地图（overlay chunk → `layered_all`，含 bbox 修正）、`leaflet-web`→`kongying-web` 改名、模块边界修复（R9 断 profile↔locate 循环、R10 去硬编码图层名）、`locate/engine` 拆出 `cold.py`；217 Python + 34 JS 测试 |
 | v0.8（离线/缓存） | SSE `/stream`、FR-19 缓存治理（上限 + mtime 淘汰 + 只读 + 坏瓦片重下）、`offline-pack` 底图 + `--tile-pack` |
-| v0.7（M0 收尾） | `kongying-web` userscript（抓实例/投影校验/居中/暂停/stale 变灰/自禁用）+ fake-leaflet 测试页 + `gipos serve` + 11 个 node 测试 |
+| v0.7（M0 收尾） | `kongying-web` userscript（抓实例/投影校验/居中/暂停/stale 变灰/自禁用）+ fake-leaflet 测试页 + `gipos serve` + node 测试 |
 | v0.6（M2 代码） | 瓦片端口、粗层画布/精层窗口、两级 FFT-NCC、`Locate` 引擎、`genshin-x11` 源、`probe --locate`、旋转检测；真实瓦片验证 0 错位 |
 | v0.5 | 待测项从「规范前置条件」改为「实现期实测门」：新增 `gates.md`（G1–G13，含判定点/判据/运行期退化/回填位置）；open-questions 每条挂判定点；新增 D19「数值以实测为准、运行时自检优先」；`/health.gates`；测试门未关闭时 `xfail` 单列 |
 | v0.1.0（代码） | M1 骨架：`core`（Position/配置/日志/PNG）、`capture`（x11/dir/synthetic）、`profile`（含完整性哈希）、`maps`（geo/regions 全量解析）、`bus`（inproc/http）、`adapters/cli`、`diag`（calibrate/probe/status）+ 107 个测试 |
