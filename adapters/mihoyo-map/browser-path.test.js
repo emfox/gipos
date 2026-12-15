@@ -1,0 +1,126 @@
+// 无浏览器的"浏览器路径"测试：最小 DOM + 假 location + 假 fetch，跑通
+// start() → /position → 改 URL 的 center → 面板文案；stale/未知 frame/图层/手动拖动。
+// 运行：node --test adapters/mihoyo-map/browser-path.test.js
+const test = require("node:test");
+const assert = require("node:assert");
+
+const POSITION_OK = {
+  schema: "gipos/position/1", frame: "genshin-map", region: "teyvat",
+  x: 1263, y: 2896, confidence: 0.91, ts: 1794320971.5,
+  stale: false, source: "manual", origin: "aaaaaaaa", seq: 3, age: 0.1, empty: false,
+};
+
+function makeEl(tag) {
+  return {
+    tag, style: { cssText: "" }, textContent: "", children: [],
+    appendChild(child) { this.children.push(child); return child; },
+    addEventListener() {},
+  };
+}
+
+const flush = () => new Promise((r) => setTimeout(r, 5));
+
+function boot(position, opts) {
+  opts = opts || {};
+  const intervals = [];
+  const location = {
+    href: "https://act.mihoyo.com/ys/app/interactive-map/index.html?lang=zh-cn#/map/2?shown_types=&center=0.00,0.00&zoom=1.00",
+    hash: opts.hash || "#/map/2?shown_types=&center=0.00,0.00&zoom=1.00",
+    replace(u) {
+      this.href = String(u);
+      const i = String(u).indexOf("#");
+      this.hash = i >= 0 ? String(u).slice(i) : "";
+    },
+  };
+  global.window = { document: null, addEventListener() {}, location };
+  global.document = {
+    readyState: "complete",
+    documentElement: makeEl("html"),
+    body: makeEl("body"),
+    createElement: makeEl,
+    getElementById: () => makeEl("div"),
+    addEventListener() {},
+  };
+  global.window.document = global.document;
+  global.window.__GIPOS_BUS = "http://bus.test";
+  global.setInterval = (fn, ms) => { intervals.push({ fn, ms }); return intervals.length; };
+  global.clearInterval = () => {};
+  global.fetch = (url) => {
+    if (String(url).includes("/position")) {
+      return Promise.resolve({ ok: true, status: 200, json: () => Promise.resolve(position) });
+    }
+    return Promise.resolve({ ok: false, status: 404, json: () => Promise.resolve({}) });
+  };
+  delete require.cache[require.resolve("./gipos.user.js")];
+  require("./gipos.user.js");
+  return { intervals, location };
+}
+
+function runIntervals(intervals, ms) {
+  for (const item of intervals) if (ms === undefined || item.ms === ms) item.fn();
+}
+
+function panelText() {
+  const panel = global.document.body.children[0];
+  return panel && panel.children[0] ? panel.children[0].textContent : "";
+}
+
+test("位置 → 改 URL center → 面板文案", async () => {
+  const { intervals, location } = boot(POSITION_OK);
+  await flush();
+  runIntervals(intervals, 500);            // /position 轮询
+  await flush();
+  assert.match(location.hash, /center=31\.5\d,80\.2\d/, `hash=${location.hash}`);
+  assert.match(location.hash, /zoom=1\.00/, "应保留 zoom");
+  assert.match(location.hash, /shown_types=/, "应保留其它参数");
+  assert.match(panelText(), /跟随中/);
+});
+
+test("stale 不发新位置", async () => {
+  const { intervals, location } = boot({ ...POSITION_OK, stale: true, age: 9 });
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+  assert.match(location.hash, /center=0\.00,0\.00/, "stale 不应改 center");
+  assert.match(panelText(), /信号滞后/);
+});
+
+test("未知 frame：拒收", async () => {
+  const { intervals, location } = boot({ ...POSITION_OK, frame: "other-map" });
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+  assert.match(location.hash, /center=0\.00,0\.00/);
+  assert.match(panelText(), /不支持的坐标系/);
+});
+
+test("不支持的 region：提示且不动地图", async () => {
+  const { intervals, location } = boot({ ...POSITION_OK, region: "chasm_underground" });
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+  assert.match(location.hash, /center=0\.00,0\.00/);
+  assert.match(panelText(), /该地图层暂不支持/);
+});
+
+test("用户手动移动地图 → 暂停跟随", async () => {
+  const { intervals, location } = boot(POSITION_OK);
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+  assert.match(panelText(), /跟随中/);
+  // 模拟：官方前端把用户拖动后的 center 写回 URL
+  location.hash = "#/map/2?shown_types=&center=100.00,200.00&zoom=1.00";
+  runIntervals(intervals, 250);            // 监控定时器
+  assert.match(panelText(), /已暂停跟随/);
+  assert.strictEqual(global.window.__gipos.following, false);
+});
+
+test("非 map/2 页面：不驱动", async () => {
+  const { intervals, location } = boot(POSITION_OK, { hash: "#/map/9?center=0.00,0.00&zoom=1.00" });
+  await flush();
+  runIntervals(intervals, 500);
+  await flush();
+  assert.match(location.hash, /center=0\.00,0\.00/);
+  assert.match(panelText(), /地图层与位置不符/);
+});
