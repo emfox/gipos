@@ -137,6 +137,7 @@ class Locator:
         self.region_memo_path: str | None = None              # 上次成功图层记忆（CLI 注入）
         self._relocate_after: float = 0.0                     # 重定位退避截止（monotonic）
         self._relocate_backoff: float = 1.0                   # 当前退避时长（翻倍增长）
+        self._last_hint: tuple[float, float] | None = None      # 跟丢前的上一位置（供局部粗搜）
         self._last_region_id: str = ""                        # 上次成功定位的图层（用于尝试排序）
         self._ref_cache: dict = {}
         self._cold_canvases: dict = {}
@@ -742,12 +743,41 @@ class Locator:
         timings["cold_tiles"] = (time.perf_counter() - t0_total) * 1000
         return best
 
+    def _local_cold(self, gray: np.ndarray, timings: dict[str, float],
+                    hint: tuple[float, float], radius: float = 250.0):
+        """局部粗搜：围绕跟丢前的位置（±radius 米），按候选 span 在 z=-1 精搜一次。
+        返回 (conf, margin, x, y, span) 或 None；命中必须 ≥ 冷启动阈值（否则回落全图）。"""
+        from ..maps.geo import k0_for
+
+        best = None
+        half = int(np.ceil(radius / (k0_for() / 2.0 ** -1))) + 4
+        for sp in (self.region.span_candidates or self.cfg.span_table_m):
+            sp = float(sp)
+            got = self._fine_at(gray, hint, sp, half, z_override=-1, provider=self._ref_for(self.region))
+            if got is not None and (best is None or got[0] > best[0]):
+                best = (got[0], got[1], got[2], got[3], sp)
+        if best is None or best[0] < self._cold_cfg()["conf_min"]:
+            return None
+        timings["local_cold"] = round(best[0], 3)
+        return best
+
     def _relocate_in_region(
         self, gray: np.ndarray, timings: dict[str, float], t_start: float, spans: list[float]
     ) -> LocateResult:
         t0 = time.perf_counter()
         if getattr(self.cfg, "cold_start", "sweep") == "tiles":
             timings["_cold_t0"] = (time.perf_counter() - t_start) * 1000
+            # 跟丢时若有上一位置：先在 ±250 m 内做局部粗搜（快，能区分"走路缩放"与"传送"）
+            if self._last_hint is not None:
+                hint = self._last_hint
+                self._last_hint = None
+                got = self._local_cold(gray, timings, hint)
+                if got is not None:
+                    timings["total"] = (time.perf_counter() - t_start) * 1000
+                    self._accept(got[2], got[3], got[0], got[4])
+                    self.mode = "tracking"
+                    self._stats["hits"] += 1
+                    return LocateResult(got[2], got[3], self.region.id, got[4], got[0], got[1], "hit", timings, {})
             try:
                 cold = self._cold_start(gray, timings)
             except Exception:
@@ -823,6 +853,7 @@ class Locator:
 
     def _accept(self, x: float, y: float, conf: float, span: float) -> None:
         self._last = (x, y, time.monotonic())
+        self._last_hint = None
         self._last_span = span
         self._track_failures = 0
         self._last_region_id = self.region.id
@@ -845,6 +876,9 @@ class Locator:
         threshold = getattr(self.cfg, "track_fail_to_relocate", 3)
         if self._track_failures >= threshold and self.mode != "relocating":
             self.mode = "relocating"
+            # 跟丢前留个上一位置：重定位先做"局部粗搜"（±250 m），
+            # 走路时小地图缩放走这条，真传送/切区域超过半径后会自动回落全图冷启动
+            self._last_hint = (self._last[0], self._last[1])
             # 跟丢后按"冷启动"重来：这样重定位才会尝试其它图层（传送回地表时需要），
             # 也不会被跳变门挡住（那是给"同一图层内瞬移"用的另一套假设）
             self._last = None

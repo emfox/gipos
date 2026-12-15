@@ -545,3 +545,15 @@ Experimental/Hotfix/GE 11-7/DW 11.0-13/CachyOS 全试过，同样崩。
 
 实测：城内冷启动 0.796 / 11.6 s（span 120）、跟踪 ~200 ms；野外冷启动 0.703 / 11.4 s（span 360）、
 跟踪 181–373 ms。（上下班 eGPU/核显两套环境：核显昨晚有 i915 GPU hang 与反作弊崩，eGPU 稳定。）
+
+**跟丢后的局部粗搜（2026-12-15）**
+
+- 触发：跟踪连续失败达到 `track_fail_to_relocate`（3）→ `_on_hold` 清 `_last` 前记下
+  `_last_hint`（上一位置）
+- `_relocate_in_region` 在 tiles 冷启动前：若 `_last_hint` 在 → `_local_cold`（围绕 hint
+  ±250 m，按 `span_candidates` 逐个在 z=-1 精搜，必须 ≥ `cold_conf_min` 才接受）
+- 命中 → 直接恢复（实测 200 m 偏移场景：0.805 @ 268 ms），并自动记录命中 span；
+  未命中 → 清 hint 回落全图冷启动（10–11 s）
+- 因此：**走着走着小地图缩放**（位置变化在 ±250 m 内）走局部快路径；
+  **传送到远方**（超出半径）自动走全图。实测偏 500 m：局部失败 → 全图 0.796 @ 11.1 s
+- 单元测试：`tests/test_cold_pipeline.py::LocalColdSearchTest`（3 个）

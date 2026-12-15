@@ -11,6 +11,7 @@
 from __future__ import annotations
 
 import tempfile
+import time
 import unittest
 from pathlib import Path
 
@@ -207,6 +208,49 @@ class ColdStartIntegrationTest(unittest.TestCase):
         self.assertGreater(score, 0.3)
         self.assertLess(abs(fx - self.true_x), 450.0, f"x 偏差过大: {fx} vs {self.true_x}")
         self.assertLess(abs(fy - self.true_y), 450.0, f"y 偏差过大: {fy} vs {self.true_y}")
+
+
+class LocalColdSearchTest(unittest.TestCase):
+    """跟丢后先做局部粗搜（±250 m）：强匹配才收，弱匹配回落全图冷启动。"""
+
+    def _loc(self):
+        region = make_region({"steps": ["tiled_gray"], "span": 120.0, "conf_min": 0.6,
+                              "search_z": -1, "track_z": 0, "track_mode": "gray"})
+        loc = Locator(region, ProceduralTileProvider({region.id: region}), make_profile(291),
+                      LocateCfg(use_ui_mask=False))
+        loc._ref_cache = {region.id: object()}      # 避免真的建 provider
+        return loc
+
+    def test_local_cold_accepts_strong_match(self):
+        loc = self._loc()
+        calls = []
+
+        def fake(gray, pos, span, half, **kw):
+            calls.append((pos, span, half, kw.get("z_override")))
+            return (0.72, 0.05, 100.0, 200.0)
+
+        loc._fine_at = fake
+        got = loc._local_cold(np.zeros((32, 32), dtype=np.float32), {}, (100.0, 210.0))
+        self.assertIsNotNone(got)
+        self.assertAlmostEqual(got[0], 0.72)
+        self.assertEqual(got[4], 1080.0)            # 用的是图层候选 span
+        self.assertEqual(calls[0][1], 1080.0)
+        self.assertEqual(calls[0][3], -1)           # 局部粗搜固定在 z=-1
+
+    def test_local_cold_rejects_weak_match(self):
+        loc = self._loc()
+        loc._fine_at = lambda *a, **k: (0.55, 0.01, 1.0, 2.0)
+        self.assertIsNone(loc._local_cold(np.zeros((32, 32), dtype=np.float32), {}, (0.0, 0.0)))
+
+    def test_hold_sets_hint_and_accept_clears_it(self):
+        loc = self._loc()
+        loc._last = (10.0, 20.0, time.monotonic())
+        loc._track_failures = int(getattr(loc.cfg, "track_fail_to_relocate", 3)) - 1
+        loc._on_hold()
+        self.assertEqual(loc._last_hint, (10.0, 20.0))   # 清 _last 前留下 hint
+        self.assertIsNone(loc._last)
+        loc._accept(1.0, 2.0, 0.9, 120.0)
+        self.assertIsNone(loc._last_hint)
 
 
 if __name__ == "__main__":
