@@ -109,7 +109,7 @@ make lint
 | [docs/testing.md](docs/testing.md) | 测试分层、夹具（synthetic/replay/瓦片快照）、验收矩阵、指标定义、CI 门禁、手工清单 |
 | [docs/open-questions.md](docs/open-questions.md) | 未决问题：默认假设、为什么重要、怎么验证、影响哪些文档 |
 | [docs/gates.md](docs/gates.md) | 实测门：判定点、判据、判错时的运行期退化、需回填的章节；运行时自检清单 |
-| [bench/README.md](bench/README.md) | `bench/` 工具说明（参考包/分层构建、span 实测、NCC 基准）+ 真机卡顿取证（Linux 专用） |
+| [bench/README.md](bench/README.md) | `bench/` 工具说明（参考包/分层构建、span 实测、NCC 基准；含 Linux 环境取证脚本清单） |
 
 ## 关键契约（TL;DR）
 
